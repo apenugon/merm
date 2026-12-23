@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Whole-program verified static x86-64 ELF binary for merm.
+rattle_binary(
+    name = "merm",
+    deps = [
+        "//crates/merm_core:merm_core",
+        "@rattle//library/std",
+    ],
+)

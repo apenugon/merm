@@ -1,0 +1,12 @@
+# Settings for every Bazel command run from the repository root.
+# Per-user overrides (such as --override_module=rattle=/path/to/rattle/rattle)
+# can be placed in .bazelrc.user, which is ignored by git.
+
+build --@rules_rust//rust/toolchain/channel=nightly
+build --sandbox_default_allow_network=false
+build --keep_going
+build --experimental_convenience_symlinks=ignore
+test --test_output=errors
+test --test_timeout=600,1800,10800,10800
+
+try-import %workspace%/.bazelrc.user
