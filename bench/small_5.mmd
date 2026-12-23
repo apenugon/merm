@@ -1,0 +1,13 @@
+flowchart TB
+    A[Start]
+    B[Process Input]
+    C{Validate}
+    D[Transform]
+    E[Output]
+
+    A --> B
+    B --> C
+    C -->|valid| D
+    C -->|invalid| A
+    D --> E
+    E -->|loop back| B

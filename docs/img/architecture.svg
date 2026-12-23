@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1147 508" width="1147" height="508" style="font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+<defs>
+  <linearGradient id="nodeGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#182440"/><stop offset="100%" stop-color="#131c31"/></linearGradient>
+  <filter id="cardShadow" x="-8%" y="-8%" width="116%" height="124%"><feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#000000" flood-opacity="0.35"/></filter>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#64748b"/></marker>
+  <marker id="arrowAccent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#34d399"/></marker>
+  <marker id="inherit" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M 1 1.5 L 11 6 L 1 10.5 z" fill="#0b1120" stroke="#64748b" stroke-width="1.5"/></marker>
+  <marker id="comp" viewBox="0 0 12 12" refX="1" refY="6" markerWidth="9" markerHeight="9" orient="auto"><path d="M 1 6 L 6 2 L 11 6 L 6 10 z" fill="#64748b"/></marker>
+  <marker id="aggr" viewBox="0 0 12 12" refX="1" refY="6" markerWidth="9" markerHeight="9" orient="auto"><path d="M 1 6 L 6 2 L 11 6 L 6 10 z" fill="#0b1120" stroke="#64748b" stroke-width="1.5"/></marker>
+</defs>
+<rect width="100%" height="100%" rx="12" fill="#0b1120"/>
+<rect x="50" y="22" width="853" height="282" rx="10" fill="#0f172a" fill-opacity="0.65" stroke="#334155" stroke-width="1.4" stroke-dasharray="5 4"/>
+<text x="62" y="42" fill="#38bdf8" font-size="11" font-weight="700" letter-spacing="0.04em">Edge &amp; Auth</text>
+<rect x="38" y="194" width="1071" height="276" rx="10" fill="#0f172a" fill-opacity="0.65" stroke="#334155" stroke-width="1.4" stroke-dasharray="5 4"/>
+<text x="50" y="214" fill="#38bdf8" font-size="11" font-weight="700" letter-spacing="0.04em">Verified Core</text>
+<path d="M 144 94 C 203 94 203 88 263 88" fill="none" stroke="#64748b" stroke-width="1.7" marker-end="url(#arrow)"/>
+<rect x="173" y="80" width="61" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="203" y="91" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">HTTPS</text>
+<path d="M 391 88 C 445 88 445 254 499 254" fill="none" stroke="#64748b" stroke-width="1.7" marker-end="url(#arrow)"/>
+<rect x="422" y="160" width="47" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="445" y="171" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">route</text>
+<path d="M 647 254 C 695 254 695 174 743 174" fill="none" stroke="#64748b" stroke-width="1.7" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<rect x="654" y="203" width="82" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="695" y="214" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">auth check</text>
+<path d="M 864 334 C 922 334 922 344 981 344" fill="none" stroke="#64748b" stroke-width="1.7" marker-end="url(#arrow)"/>
+<rect x="899" y="328" width="47" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="922" y="339" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">route</text>
+<path d="M 156 260 C 568 260 568 344 981 344" fill="none" stroke="#64748b" stroke-width="1.7" marker-end="url(#arrow)"/>
+<rect x="545" y="291" width="47" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="568" y="302" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">route</text>
+<path d="M 156 420 C 568 420 568 344 981 344" fill="none" stroke="#64748b" stroke-width="1.7" marker-end="url(#arrow)"/>
+<rect x="545" y="371" width="47" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="568" y="382" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">route</text>
+<path d="M 981 344 C 922 344 922 334 864 334" fill="none" stroke="#64748b" stroke-width="1.7" marker-end="url(#arrow)"/>
+<rect x="892" y="328" width="60" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="922" y="339" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">healthy</text>
+<path d="M 981 344 C 568 344 568 260 156 260" fill="none" stroke="#64748b" stroke-width="1.7" marker-end="url(#arrow)"/>
+<rect x="533" y="291" width="70" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="568" y="302" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">degraded</text>
+<path d="M 647 254 C 705 254 705 334 764 334" fill="none" stroke="#34d399" stroke-width="2.8" marker-end="url(#arrowAccent)"/>
+<rect x="657" y="283" width="96" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="705" y="294" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">verified JWT</text>
+<path d="M 864 334 C 922 334 922 164 981 164" fill="none" stroke="#64748b" stroke-width="1.7" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<rect x="880" y="238" width="85" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="922" y="249" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">cache miss</text>
+<path d="M 156 260 C 213 260 213 254 270 254" fill="none" stroke="#34d399" stroke-width="2.8" marker-end="url(#arrowAccent)"/>
+<rect x="189" y="246" width="48" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="213" y="257" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">write</text>
+<path d="M 156 420 C 204 420 204 420 252 420" fill="none" stroke="#64748b" stroke-width="1.7" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<rect x="172" y="409" width="65" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="204" y="420" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">pub/sub</text>
+<path d="M 403 420 C 583 420 583 334 764 334" fill="none" stroke="#64748b" stroke-width="1.7" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<rect x="555" y="366" width="56" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="583" y="377" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">events</text>
+<circle cx="106" cy="94" r="38" fill="#0f2922" stroke="#34d399" stroke-width="1.8" filter="url(#cardShadow)"/>
+<text x="106" y="94" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600">Client</text>
+<rect x="263" y="56" width="128" height="64" rx="8" fill="url(#nodeGrad)" stroke="#38bdf8" stroke-width="1.8" filter="url(#cardShadow)"/>
+<text x="327" y="79" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600"><tspan x="327" dy="0">Load Balancer</tspan><tspan x="327" dy="18">Nginx</tspan></text>
+<rect x="499" y="222" width="148" height="64" rx="8" fill="url(#nodeGrad)" stroke="#38bdf8" stroke-width="1.8" filter="url(#cardShadow)"/>
+<text x="573" y="245" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600"><tspan x="573" dy="0">API Gateway</tspan><tspan x="573" dy="18">Zero-Trust Proxy</tspan></text>
+<rect x="743" y="142" width="142" height="64" rx="8" fill="url(#nodeGrad)" stroke="#38bdf8" stroke-width="1.8" filter="url(#cardShadow)"/>
+<text x="814" y="165" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600"><tspan x="814" dy="0">Identity Provider</tspan><tspan x="814" dy="18">OIDC/OAuth2</tspan></text>
+<rect x="764" y="302" width="100" height="64" rx="14" fill="url(#nodeGrad)" stroke="#38bdf8" stroke-width="1.8" filter="url(#cardShadow)"/>
+<text x="814" y="325" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600"><tspan x="814" dy="0">Service A</tspan><tspan x="814" dy="18">Go</tspan></text>
+<rect x="56" y="228" width="100" height="64" rx="14" fill="url(#nodeGrad)" stroke="#38bdf8" stroke-width="1.8" filter="url(#cardShadow)"/>
+<text x="106" y="251" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600"><tspan x="106" dy="0">Service B</tspan><tspan x="106" dy="18">Rust</tspan></text>
+<rect x="56" y="388" width="100" height="64" rx="14" fill="url(#nodeGrad)" stroke="#38bdf8" stroke-width="1.8" filter="url(#cardShadow)"/>
+<text x="106" y="411" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600"><tspan x="106" dy="0">Service C</tspan><tspan x="106" dy="18">Python</tspan></text>
+<polygon points="1036,302 1091,344 1036,386 981,344" fill="#271c3a" stroke="#a78bfa" stroke-width="1.8" filter="url(#cardShadow)"/>
+<text x="1036" y="335" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600"><tspan x="1036" dy="0">Health</tspan><tspan x="1036" dy="18">Check</tspan></text>
+<path d="M 270 224 L 270 284 A 57 8 0 0 0 384 284 L 384 224 Z" fill="url(#nodeGrad)" stroke="#34d399" stroke-width="1.8" filter="url(#cardShadow)"/>
+<ellipse cx="327" cy="224" rx="57" ry="8" fill="#0f2922" stroke="#34d399" stroke-width="1.8"/>
+<text x="327" y="249" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600"><tspan x="327" dy="0">PostgreSQL</tspan><tspan x="327" dy="18">Cluster</tspan></text>
+<polygon points="1036,122 1091,164 1036,206 981,164" fill="#271c3a" stroke="#a78bfa" stroke-width="1.8" filter="url(#cardShadow)"/>
+<text x="1036" y="155" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600"><tspan x="1036" dy="0">Redis</tspan><tspan x="1036" dy="18">Cache</tspan></text>
+<rect x="252" y="388" width="151" height="64" rx="8" fill="url(#nodeGrad)" stroke="#38bdf8" stroke-width="1.8" filter="url(#cardShadow)"/>
+<line x1="262" y1="388" x2="262" y2="452" stroke="#38bdf8" stroke-width="1.5"/>
+<line x1="393" y1="388" x2="393" y2="452" stroke="#38bdf8" stroke-width="1.5"/>
+<text x="327" y="411" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600"><tspan x="327" dy="0">Message Queue</tspan><tspan x="327" dy="18">RabbitMQ</tspan></text>
+</svg>

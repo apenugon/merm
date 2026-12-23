@@ -1,0 +1,190 @@
+// Copyright 2026 apenugon / maraca contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Crisp modern SVG themes (`dark`, `light`, `github`) with clean typography,
+//! subtle drop shadows, and directional arrow markers.
+
+use std::vec::Vec;
+use crate::xml::{push_bytes, push_u32};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ThemeKind {
+    Dark,
+    Light,
+    Github,
+}
+
+#[derive(Drop)]
+pub struct Palette {
+    pub bg: &'static [u8],
+    pub node_fill: &'static [u8],
+    pub node_fill2: &'static [u8],
+    pub node_stroke: &'static [u8],
+    pub accent_fill: &'static [u8],
+    pub accent_stroke: &'static [u8],
+    pub diamond_fill: &'static [u8],
+    pub diamond_stroke: &'static [u8],
+    pub text: &'static [u8],
+    pub muted_text: &'static [u8],
+    pub edge_stroke: &'static [u8],
+    pub edge_label_bg: &'static [u8],
+    pub edge_label_border: &'static [u8],
+    pub subgraph_bg: &'static [u8],
+    pub subgraph_stroke: &'static [u8],
+    pub subgraph_title: &'static [u8],
+    pub note_bg: &'static [u8],
+    pub note_stroke: &'static [u8],
+    pub note_text: &'static [u8],
+    pub block_bg: &'static [u8],
+    pub block_stroke: &'static [u8],
+    pub header_bg: &'static [u8],
+    pub shadow_opacity: &'static [u8],
+}
+
+#[total]
+pub fn get_palette(kind: ThemeKind) -> Palette {
+    match kind {
+        ThemeKind::Dark => Palette {
+            bg: b"#0b1120",
+            node_fill: b"#131c31",
+            node_fill2: b"#182440",
+            node_stroke: b"#38bdf8",
+            accent_fill: b"#0f2922",
+            accent_stroke: b"#34d399",
+            diamond_fill: b"#271c3a",
+            diamond_stroke: b"#a78bfa",
+            text: b"#f1f5f9",
+            muted_text: b"#94a3b8",
+            edge_stroke: b"#64748b",
+            edge_label_bg: b"#0f172a",
+            edge_label_border: b"#334155",
+            subgraph_bg: b"#0f172a",
+            subgraph_stroke: b"#334155",
+            subgraph_title: b"#38bdf8",
+            note_bg: b"#2b2310",
+            note_stroke: b"#f59e0b",
+            note_text: b"#fde68a",
+            block_bg: b"#111a2e",
+            block_stroke: b"#475569",
+            header_bg: b"#1e293b",
+            shadow_opacity: b"0.35",
+        },
+        ThemeKind::Light => Palette {
+            bg: b"#f8fafc",
+            node_fill: b"#ffffff",
+            node_fill2: b"#f1f5f9",
+            node_stroke: b"#0284c7",
+            accent_fill: b"#ecfdf5",
+            accent_stroke: b"#059669",
+            diamond_fill: b"#f5f3ff",
+            diamond_stroke: b"#7c3aed",
+            text: b"#0f172a",
+            muted_text: b"#475569",
+            edge_stroke: b"#64748b",
+            edge_label_bg: b"#ffffff",
+            edge_label_border: b"#cbd5e1",
+            subgraph_bg: b"#f1f5f9",
+            subgraph_stroke: b"#cbd5e1",
+            subgraph_title: b"#0369a1",
+            note_bg: b"#fffbeb",
+            note_stroke: b"#d97706",
+            note_text: b"#78350f",
+            block_bg: b"#f8fafc",
+            block_stroke: b"#94a3b8",
+            header_bg: b"#e2e8f0",
+            shadow_opacity: b"0.10",
+        },
+        ThemeKind::Github => Palette {
+            bg: b"#ffffff",
+            node_fill: b"#f6f8fa",
+            node_fill2: b"#eef2f6",
+            node_stroke: b"#0969da",
+            accent_fill: b"#dafbe1",
+            accent_stroke: b"#1a7f37",
+            diamond_fill: b"#fbefff",
+            diamond_stroke: b"#8250df",
+            text: b"#1f2328",
+            muted_text: b"#59636e",
+            edge_stroke: b"#59636e",
+            edge_label_bg: b"#ffffff",
+            edge_label_border: b"#d0d7de",
+            subgraph_bg: b"#f6f8fa",
+            subgraph_stroke: b"#d0d7de",
+            subgraph_title: b"#0969da",
+            note_bg: b"#fff8c5",
+            note_stroke: b"#bf8700",
+            note_text: b"#4d2d00",
+            block_bg: b"#f6f8fa",
+            block_stroke: b"#d0d7de",
+            header_bg: b"#eaeef2",
+            shadow_opacity: b"0.08",
+        },
+    }
+}
+
+#[partial]
+pub fn emit_svg_header(out: &mut Vec<u8>, width: u32, height: u32, pal: &Palette) {
+    push_bytes(out, b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ");
+    push_u32(out, width);
+    push_bytes(out, b" ");
+    push_u32(out, height);
+    push_bytes(out, b"\" width=\"");
+    push_u32(out, width);
+    push_bytes(out, b"\" height=\"");
+    push_u32(out, height);
+    push_bytes(
+        out,
+        b"\" style=\"font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;\">\n",
+    );
+    push_bytes(out, b"<defs>\n");
+    push_bytes(out, b"  <linearGradient id=\"nodeGrad\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\">");
+    push_bytes(out, b"<stop offset=\"0%\" stop-color=\"");
+    push_bytes(out, pal.node_fill2);
+    push_bytes(out, b"\"/><stop offset=\"100%\" stop-color=\"");
+    push_bytes(out, pal.node_fill);
+    push_bytes(out, b"\"/></linearGradient>\n");
+
+    push_bytes(out, b"  <filter id=\"cardShadow\" x=\"-8%\" y=\"-8%\" width=\"116%\" height=\"124%\">");
+    push_bytes(out, b"<feDropShadow dx=\"0\" dy=\"3\" stdDeviation=\"4\" flood-color=\"#000000\" flood-opacity=\"");
+    push_bytes(out, pal.shadow_opacity);
+    push_bytes(out, b"\"/></filter>\n");
+
+    push_bytes(out, b"  <marker id=\"arrow\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\">");
+    push_bytes(out, b"<path d=\"M 0 1.5 L 10 5 L 0 8.5 z\" fill=\"");
+    push_bytes(out, pal.edge_stroke);
+    push_bytes(out, b"\"/></marker>\n");
+
+    push_bytes(out, b"  <marker id=\"arrowAccent\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\">");
+    push_bytes(out, b"<path d=\"M 0 1.5 L 10 5 L 0 8.5 z\" fill=\"");
+    push_bytes(out, pal.accent_stroke);
+    push_bytes(out, b"\"/></marker>\n");
+
+    push_bytes(out, b"  <marker id=\"inherit\" viewBox=\"0 0 12 12\" refX=\"11\" refY=\"6\" markerWidth=\"9\" markerHeight=\"9\" orient=\"auto-start-reverse\">");
+    push_bytes(out, b"<path d=\"M 1 1.5 L 11 6 L 1 10.5 z\" fill=\"");
+    push_bytes(out, pal.bg);
+    push_bytes(out, b"\" stroke=\"");
+    push_bytes(out, pal.edge_stroke);
+    push_bytes(out, b"\" stroke-width=\"1.5\"/></marker>\n");
+
+    push_bytes(out, b"  <marker id=\"comp\" viewBox=\"0 0 12 12\" refX=\"1\" refY=\"6\" markerWidth=\"9\" markerHeight=\"9\" orient=\"auto\">");
+    push_bytes(out, b"<path d=\"M 1 6 L 6 2 L 11 6 L 6 10 z\" fill=\"");
+    push_bytes(out, pal.edge_stroke);
+    push_bytes(out, b"\"/></marker>\n");
+
+    push_bytes(out, b"  <marker id=\"aggr\" viewBox=\"0 0 12 12\" refX=\"1\" refY=\"6\" markerWidth=\"9\" markerHeight=\"9\" orient=\"auto\">");
+    push_bytes(out, b"<path d=\"M 1 6 L 6 2 L 11 6 L 6 10 z\" fill=\"");
+    push_bytes(out, pal.bg);
+    push_bytes(out, b"\" stroke=\"");
+    push_bytes(out, pal.edge_stroke);
+    push_bytes(out, b"\" stroke-width=\"1.5\"/></marker>\n");
+
+    push_bytes(out, b"</defs>\n");
+    push_bytes(out, b"<rect width=\"100%\" height=\"100%\" rx=\"12\" fill=\"");
+    push_bytes(out, pal.bg);
+    push_bytes(out, b"\"/>\n");
+}
+
+#[partial]
+pub fn emit_svg_footer(out: &mut Vec<u8>) {
+    push_bytes(out, b"</svg>\n");
+}

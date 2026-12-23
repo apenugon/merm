@@ -1,0 +1,70 @@
+flowchart LR
+    subgraph Input["Layer 1: Input"]
+        I1[/Input 1/]
+        I2[/Input 2/]
+        I3[/Input 3/]
+    end
+
+    subgraph Process["Layer 2: Process"]
+        P1[Process A]
+        P2[Process B]
+        P3[Process C]
+        P4[Process D]
+        P5[Process E]
+    end
+
+    subgraph Validate["Layer 3: Validate"]
+        V1{Check A}
+        V2{Check B}
+        V3{Check C}
+        V4{Check D}
+        V5{Check E}
+    end
+
+    subgraph Transform["Layer 4: Transform"]
+        T1[Transform A]
+        T2[Transform B]
+        T3[Transform C]
+        T4[Transform D]
+        T5[Transform E]
+    end
+
+    subgraph Output["Layer 5: Output"]
+        O1[(Result A)]
+        O2[(Result B)]
+        O3[(Result C)]
+        O4[(Result D)]
+        O5[(Result E)]
+    end
+
+    I1 --> P1
+    I1 --> P2
+    I2 --> P2
+    I2 --> P3
+    I3 --> P3
+    I3 --> P4
+
+    P1 --> V1
+    P2 --> V1
+    P2 --> V2
+    P3 --> V2
+    P3 --> V3
+    P4 --> V3
+    P4 --> V4
+    P5 --> V4
+    P5 --> V5
+
+    V1 -->|pass| T1
+    V2 -->|pass| T2
+    V3 -->|pass| T3
+    V4 -->|pass| T4
+    V5 -->|pass| T5
+
+    V1 -->|fail| I1
+    V3 -->|fail| I3
+
+    T1 --> O1
+    T2 --> O2
+    T3 --> O3
+    T4 --> O4
+    T5 --> O5

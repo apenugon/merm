@@ -1,0 +1,45 @@
+flowchart LR
+    subgraph EdgeAuth["Edge & Auth"]
+        direction TB
+        Client(("Client"))
+        LB["Load Balancer<br/>Nginx"]
+        Gateway["API Gateway<br/>Zero-Trust Proxy"]
+        IdP["Identity Provider<br/>OIDC/OAuth2"]
+        
+        Client -->|HTTPS| LB
+        LB -->|route| Gateway
+        Gateway -.->|auth check| IdP
+    end
+
+    subgraph VerifiedCore["Verified Core"]
+        direction TB
+        ServiceA[/"Service A<br/>Go"/]
+        ServiceB[/"Service B<br/>Rust"/]
+        ServiceC[/"Service C<br/>Python"/]
+        
+        decision{"Health<br/>Check"}
+        
+        ServiceA -->|route| decision
+        ServiceB -->|route| decision
+        ServiceC -->|route| decision
+        
+        decision -->|"healthy"| ServiceA
+        decision -->|"degraded"| ServiceB
+    end
+
+    %% External data store
+    DB[("PostgreSQL<br/>Cluster")]
+    Cache{{"Redis<br/>Cache"}}
+    Sub[["Message Queue<br/>RabbitMQ"]]
+
+    Gateway ==>|verified JWT| ServiceA
+    ServiceA -.->|cache miss| Cache
+    ServiceB ==>|write| DB
+    ServiceC -.->|pub/sub| Sub
+    Sub -.->|events| ServiceA
+
+    classDef auth fill:#e1f5ff,stroke:#01579b,stroke-width:2px
+    classDef core fill:#fff3e0,stroke:#e65100,stroke-width:2px
+    
+    class IdP,Gateway auth
+    class ServiceA,ServiceB,ServiceC core

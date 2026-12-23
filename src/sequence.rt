@@ -1,0 +1,477 @@
+// Copyright 2026 apenugon / maraca contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Sequence Diagram (`sequenceDiagram`) parser and crisp SVG renderer using
+//! `merm_core::seq_lifeline_x` for proved monotone participant spacing.
+
+use std::vec::Vec;
+use merm_core::{bezier_midpoint_x, clamp_canvas_dim, seq_lifeline_x};
+use crate::theme::{Palette, emit_svg_footer, emit_svg_header};
+use crate::xml::{
+    clone_bytes, emit_multiline_svg_text, eq_bytes, eq_ignore_ascii_case, find_byte,
+    find_subslice, measure_multiline_text, push_bytes, push_u32, push_xml_escaped,
+    slice_from, slice_safe, starts_with_ci, trim_bytes,
+};
+
+#[derive(Drop)]
+pub struct Participant {
+    pub id: Vec<u8>,
+    pub label: Vec<u8>,
+    pub is_actor: bool,
+}
+
+// Item kind: 0=msg_solid, 1=msg_dashed, 2=note, 3=block_start, 4=block_else, 5=block_end
+#[derive(Drop)]
+pub struct SeqItem {
+    pub kind: u32,
+    pub from: usize,
+    pub to: usize,
+    pub text: Vec<u8>,
+    pub tag: Vec<u8>,
+}
+
+#[derive(Drop)]
+pub struct SeqDiagram {
+    pub participants: Vec<Participant>,
+    pub items: Vec<SeqItem>,
+}
+
+#[partial]
+fn find_or_add_part(d: &mut SeqDiagram, id: &[u8], label: Option<&[u8]>, is_actor: bool) -> usize {
+    let mut i: usize = 0;
+    while i < d.participants.len() {
+        if eq_bytes(d.participants[i].id.as_slice(), id) {
+            if let Some(l) = label {
+                if l.len() > 0 {
+                    d.participants[i].label = clone_bytes(l);
+                }
+            }
+            if is_actor {
+                d.participants[i].is_actor = true;
+            }
+            return i;
+        }
+        i = i.saturating_add(1);
+    }
+    let idx = d.participants.len();
+    let lbl = match label {
+        Some(l) if l.len() > 0 => clone_bytes(l),
+        _ => clone_bytes(id),
+    };
+    if d.participants.len() < 512 {
+        d.participants.push(Participant {
+            id: clone_bytes(id),
+            label: lbl,
+            is_actor,
+        });
+    }
+    idx
+}
+
+#[partial]
+pub fn parse_sequence(input: &[u8]) -> SeqDiagram {
+    let mut d = SeqDiagram {
+        participants: Vec::new(),
+        items: Vec::new(),
+    };
+    let mut pos: usize = 0;
+    while pos < input.len() {
+        let mut eol = pos;
+        while eol < input.len() && input[eol] != b'\n' {
+            eol = eol.saturating_add(1);
+        }
+        let raw = slice_safe(input, pos, eol);
+        pos = if eol < input.len() { eol.saturating_add(1) } else { input.len() };
+        let clean = match find_subslice(raw, b"%%") {
+            Some(p) => slice_safe(raw, 0, p),
+            None => raw,
+        };
+        let line = trim_bytes(clean);
+        if line.len() == 0 || starts_with_ci(line, b"sequencediagram") {
+            continue;
+        }
+
+        if starts_with_ci(line, b"participant ") || starts_with_ci(line, b"actor ") {
+            let is_actor = starts_with_ci(line, b"actor ");
+            let rest = trim_bytes(if is_actor { slice_from(line, 6) } else { slice_from(line, 12) });
+            if let Some(ap) = find_subslice(rest, b" as ") {
+                let id = trim_bytes(slice_safe(rest, 0, ap));
+                let lbl = trim_bytes(slice_from(rest, ap.saturating_add(4)));
+                let _ = find_or_add_part(&mut d, id, Some(lbl), is_actor);
+            } else if rest.len() > 0 {
+                let _ = find_or_add_part(&mut d, rest, None, is_actor);
+            }
+            continue;
+        }
+
+        if starts_with_ci(line, b"loop ") || starts_with_ci(line, b"alt ") || starts_with_ci(line, b"opt ") {
+            let sp = find_byte(line, b' ').unwrap_or(3);
+            let tag = trim_bytes(slice_safe(line, 0, sp));
+            let txt = trim_bytes(slice_from(line, sp));
+            d.items.push(SeqItem { kind: 3, from: 0, to: 0, text: clone_bytes(txt), tag: clone_bytes(tag) });
+            continue;
+        }
+        if starts_with_ci(line, b"else") {
+            let txt = if line.len() > 4 { trim_bytes(slice_from(line, 4)) } else { &[][..] };
+            d.items.push(SeqItem { kind: 4, from: 0, to: 0, text: clone_bytes(txt), tag: clone_bytes(b"else") });
+            continue;
+        }
+        if eq_ignore_ascii_case(line, b"end") {
+            d.items.push(SeqItem { kind: 5, from: 0, to: 0, text: Vec::new(), tag: Vec::new() });
+            continue;
+        }
+
+        if starts_with_ci(line, b"note ") {
+            if let Some(cp) = find_byte(line, b':') {
+                let head = trim_bytes(slice_safe(line, 5, cp));
+                let msg = trim_bytes(slice_from(line, cp.saturating_add(1)));
+                let (p0, p1) = if let Some(of_pos) = find_subslice(head, b" of ") {
+                    let who = trim_bytes(slice_from(head, of_pos.saturating_add(4)));
+                    let idx = find_or_add_part(&mut d, who, None, false);
+                    (idx, idx)
+                } else if starts_with_ci(head, b"over ") {
+                    let who = trim_bytes(slice_from(head, 5));
+                    match find_byte(who, b',') {
+                        Some(cm) => {
+                            let a = find_or_add_part(&mut d, trim_bytes(slice_safe(who, 0, cm)), None, false);
+                            let b = find_or_add_part(&mut d, trim_bytes(slice_from(who, cm.saturating_add(1))), None, false);
+                            (a, b)
+                        }
+                        None => {
+                            let a = find_or_add_part(&mut d, who, None, false);
+                            (a, a)
+                        }
+                    }
+                } else {
+                    (0, 0)
+                };
+                d.items.push(SeqItem { kind: 2, from: p0, to: p1, text: clone_bytes(msg), tag: Vec::new() });
+            }
+            continue;
+        }
+
+        // Message arrows: `-->>`, `->>`, `-->`, `->`
+        let arrow = if let Some(p) = find_subslice(line, b"-->>") {
+            Some((p, 4usize, 1u32))
+        } else if let Some(p) = find_subslice(line, b"->>") {
+            Some((p, 3usize, 0u32))
+        } else if let Some(p) = find_subslice(line, b"-->") {
+            Some((p, 3usize, 1u32))
+        } else if let Some(p) = find_subslice(line, b"->") {
+            Some((p, 2usize, 0u32))
+        } else {
+            None
+        };
+
+        if let Some((ap, alen, kind)) = arrow {
+            let lhs = trim_bytes(slice_safe(line, 0, ap));
+            let rhs_all = trim_bytes(slice_from(line, ap.saturating_add(alen)));
+            let (rhs_raw, msg) = match find_byte(rhs_all, b':') {
+                Some(cp) => (
+                    trim_bytes(slice_safe(rhs_all, 0, cp)),
+                    trim_bytes(slice_from(rhs_all, cp.saturating_add(1))),
+                ),
+                None => (rhs_all, &[][..]),
+            };
+            // Strip optional +/- activation suffixes on rhs
+            let rhs = if rhs_raw.len() > 1 && (rhs_raw[0] == b'+' || rhs_raw[0] == b'-') {
+                trim_bytes(slice_from(rhs_raw, 1))
+            } else {
+                rhs_raw
+            };
+            if lhs.len() > 0 && rhs.len() > 0 {
+                let u = find_or_add_part(&mut d, lhs, None, false);
+                let v = find_or_add_part(&mut d, rhs, None, false);
+                d.items.push(SeqItem { kind, from: u, to: v, text: clone_bytes(msg), tag: Vec::new() });
+            }
+        }
+    }
+    d
+}
+
+#[partial]
+fn emit_participant_card(out: &mut Vec<u8>, cx: u32, top_y: u32, bw: u32, bh: u32, p: &Participant, pal: &Palette) {
+    let x = cx.saturating_sub(bw / 2);
+    push_bytes(out, b"<rect x=\"");
+    push_u32(out, x);
+    push_bytes(out, b"\" y=\"");
+    push_u32(out, top_y);
+    push_bytes(out, b"\" width=\"");
+    push_u32(out, bw);
+    push_bytes(out, b"\" height=\"");
+    push_u32(out, bh);
+    push_bytes(out, b"\" rx=\"8\" fill=\"url(#nodeGrad)\" stroke=\"");
+    push_bytes(out, if p.is_actor { pal.accent_stroke } else { pal.node_stroke });
+    push_bytes(out, b"\" stroke-width=\"1.8\" filter=\"url(#cardShadow)\"/>\n");
+    emit_multiline_svg_text(out, cx, top_y.saturating_add(bh / 2), p.label.as_slice(), pal.text, 13, true);
+}
+
+#[partial]
+pub fn render_sequence_svg(d: &SeqDiagram, pal: &Palette) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    if d.participants.len() == 0 {
+        emit_svg_header(&mut out, 320, 120, pal);
+        emit_svg_footer(&mut out);
+        return out;
+    }
+
+    let box_w: u32 = 136;
+    let box_h: u32 = 42;
+    let col_spacing: u32 = 186;
+    let margin_x: u32 = 44;
+    let top_y: u32 = 34;
+    let row_h: u32 = 48;
+
+    let mut content_h: u32 = 36;
+    let mut k: usize = 0;
+    while k < d.items.len() {
+        let kind = d.items[k].kind;
+        if kind == 0 || kind == 1 {
+            content_h = content_h.saturating_add(if d.items[k].from == d.items[k].to { 56 } else { row_h });
+        } else if kind == 2 {
+            content_h = content_h.saturating_add(46);
+        } else if kind == 3 {
+            content_h = content_h.saturating_add(30);
+        } else if kind == 4 {
+            content_h = content_h.saturating_add(24);
+        } else {
+            content_h = content_h.saturating_add(16);
+        }
+        k = k.saturating_add(1);
+    }
+
+    let np_u32: u32 = if d.participants.len() < 1024 { d.participants.len() as u32 } else { 1024 };
+    let bot_y = top_y.saturating_add(box_h).saturating_add(content_h);
+    let raw_w = margin_x
+        .saturating_mul(2)
+        .saturating_add(np_u32.saturating_sub(1).saturating_mul(col_spacing))
+        .saturating_add(box_w);
+    let raw_h = bot_y.saturating_add(box_h).saturating_add(34);
+    let (cw, _) = clamp_canvas_dim(raw_w);
+    let (ch, _) = clamp_canvas_dim(raw_h);
+
+    emit_svg_header(&mut out, cw, ch, pal);
+
+    // 1. Dashed lifelines behind everything
+    let mut pi: usize = 0;
+    while pi < d.participants.len() {
+        let idx_safe = if pi < 1024 { pi as u32 } else { 1023 };
+        let lx = seq_lifeline_x(idx_safe, col_spacing, margin_x, box_w);
+        push_bytes(&mut out, b"<line x1=\"");
+        push_u32(&mut out, lx);
+        push_bytes(&mut out, b"\" y1=\"");
+        push_u32(&mut out, top_y.saturating_add(box_h));
+        push_bytes(&mut out, b"\" x2=\"");
+        push_u32(&mut out, lx);
+        push_bytes(&mut out, b"\" y2=\"");
+        push_u32(&mut out, bot_y);
+        push_bytes(&mut out, b"\" stroke=\"");
+        push_bytes(&mut out, pal.subgraph_stroke);
+        push_bytes(&mut out, b"\" stroke-width=\"1.5\" stroke-dasharray=\"5 5\"/>\n");
+        pi = pi.saturating_add(1);
+    }
+
+    // 2. Pre-pass: render alt/loop/opt frames behind messages
+    let mut cur_y = top_y.saturating_add(box_h).saturating_add(24);
+    let mut blk_stack: Vec<(u32, usize)> = Vec::new();
+    let mut item_y: Vec<u32> = Vec::new();
+    let mut ii: usize = 0;
+    while ii < d.items.len() {
+        item_y.push(cur_y);
+        let kind = d.items[ii].kind;
+        if kind == 0 || kind == 1 {
+            cur_y = cur_y.saturating_add(if d.items[ii].from == d.items[ii].to { 56 } else { row_h });
+        } else if kind == 2 {
+            cur_y = cur_y.saturating_add(46);
+        } else if kind == 3 {
+            blk_stack.push((cur_y, ii));
+            cur_y = cur_y.saturating_add(30);
+        } else if kind == 4 {
+            cur_y = cur_y.saturating_add(24);
+        } else if kind == 5 {
+            if let Some((by, bi)) = blk_stack.pop() {
+                if bi < d.items.len() {
+                    let fx = margin_x.saturating_sub(14);
+                    let fw = cw.saturating_sub(margin_x.saturating_mul(2)).saturating_add(28);
+                    let fh = cur_y.saturating_sub(by).saturating_add(8);
+                    push_bytes(&mut out, b"<rect x=\"");
+                    push_u32(&mut out, fx);
+                    push_bytes(&mut out, b"\" y=\"");
+                    push_u32(&mut out, by);
+                    push_bytes(&mut out, b"\" width=\"");
+                    push_u32(&mut out, fw);
+                    push_bytes(&mut out, b"\" height=\"");
+                    push_u32(&mut out, fh);
+                    push_bytes(&mut out, b"\" rx=\"8\" fill=\"");
+                    push_bytes(&mut out, pal.block_bg);
+                    push_bytes(&mut out, b"\" fill-opacity=\"0.55\" stroke=\"");
+                    push_bytes(&mut out, pal.block_stroke);
+                    push_bytes(&mut out, b"\" stroke-width=\"1.4\"/>\n");
+                    push_bytes(&mut out, b"<rect x=\"");
+                    push_u32(&mut out, fx);
+                    push_bytes(&mut out, b"\" y=\"");
+                    push_u32(&mut out, by);
+                    push_bytes(&mut out, b"\" width=\"54\" height=\"22\" rx=\"6\" fill=\"");
+                    push_bytes(&mut out, pal.header_bg);
+                    push_bytes(&mut out, b"\"/>\n");
+                    push_bytes(&mut out, b"<text x=\"");
+                    push_u32(&mut out, fx.saturating_add(27));
+                    push_bytes(&mut out, b"\" y=\"");
+                    push_u32(&mut out, by.saturating_add(11));
+                    push_bytes(&mut out, b"\" text-anchor=\"middle\" dominant-baseline=\"central\" fill=\"");
+                    push_bytes(&mut out, pal.subgraph_title);
+                    push_bytes(&mut out, b"\" font-size=\"11\" font-weight=\"700\">");
+                    push_xml_escaped(&mut out, d.items[bi].tag.as_slice());
+                    push_bytes(&mut out, b"</text>\n");
+                    push_bytes(&mut out, b"<text x=\"");
+                    push_u32(&mut out, fx.saturating_add(64));
+                    push_bytes(&mut out, b"\" y=\"");
+                    push_u32(&mut out, by.saturating_add(15));
+                    push_bytes(&mut out, b"\" fill=\"");
+                    push_bytes(&mut out, pal.muted_text);
+                    push_bytes(&mut out, b"\" font-size=\"11\" font-weight=\"600\">[");
+                    push_xml_escaped(&mut out, d.items[bi].text.as_slice());
+                    push_bytes(&mut out, b"]</text>\n");
+                }
+            }
+            cur_y = cur_y.saturating_add(16);
+        }
+        ii = ii.saturating_add(1);
+    }
+
+    // 3. Render messages, notes, else dividers
+    let mut mi: usize = 0;
+    while mi < d.items.len() && mi < item_y.len() {
+        let it = &d.items[mi];
+        let y = item_y[mi];
+        if it.kind == 0 || it.kind == 1 {
+            let f_idx = if it.from < 1024 { it.from as u32 } else { 0 };
+            let t_idx = if it.to < 1024 { it.to as u32 } else { 0 };
+            let x1 = seq_lifeline_x(f_idx, col_spacing, margin_x, box_w);
+            let x2 = seq_lifeline_x(t_idx, col_spacing, margin_x, box_w);
+            let stroke_col = if it.kind == 0 { pal.node_stroke } else { pal.accent_stroke };
+            let marker = if it.kind == 0 { &b"url(#arrow)"[..] } else { &b"url(#arrowAccent)"[..] };
+            if it.from == it.to {
+                let ly = y.saturating_add(12);
+                push_bytes(&mut out, b"<path d=\"M ");
+                push_u32(&mut out, x1);
+                push_bytes(&mut out, b" ");
+                push_u32(&mut out, ly);
+                push_bytes(&mut out, b" L ");
+                push_u32(&mut out, x1.saturating_add(44));
+                push_bytes(&mut out, b" ");
+                push_u32(&mut out, ly);
+                push_bytes(&mut out, b" L ");
+                push_u32(&mut out, x1.saturating_add(44));
+                push_bytes(&mut out, b" ");
+                push_u32(&mut out, ly.saturating_add(26));
+                push_bytes(&mut out, b" L ");
+                push_u32(&mut out, x1.saturating_add(4));
+                push_bytes(&mut out, b" ");
+                push_u32(&mut out, ly.saturating_add(26));
+                push_bytes(&mut out, b"\" fill=\"none\" stroke=\"");
+                push_bytes(&mut out, stroke_col);
+                push_bytes(&mut out, b"\" stroke-width=\"1.8\" marker-end=\"");
+                push_bytes(&mut out, marker);
+                push_bytes(&mut out, b"\"/>\n");
+                push_bytes(&mut out, b"<text x=\"");
+                push_u32(&mut out, x1.saturating_add(52));
+                push_bytes(&mut out, b"\" y=\"");
+                push_u32(&mut out, ly.saturating_add(17));
+                push_bytes(&mut out, b"\" fill=\"");
+                push_bytes(&mut out, pal.text);
+                push_bytes(&mut out, b"\" font-size=\"12\" font-weight=\"500\">");
+                push_xml_escaped(&mut out, it.text.as_slice());
+                push_bytes(&mut out, b"</text>\n");
+            } else {
+                let ay = y.saturating_add(22);
+                let mx = if x1 < 999999 && x2 < 999999 { bezier_midpoint_x(x1, x2) } else { x1 };
+                push_bytes(&mut out, b"<line x1=\"");
+                push_u32(&mut out, x1);
+                push_bytes(&mut out, b"\" y1=\"");
+                push_u32(&mut out, ay);
+                push_bytes(&mut out, b"\" x2=\"");
+                push_u32(&mut out, x2);
+                push_bytes(&mut out, b"\" y2=\"");
+                push_u32(&mut out, ay);
+                push_bytes(&mut out, b"\" stroke=\"");
+                push_bytes(&mut out, stroke_col);
+                push_bytes(&mut out, b"\" stroke-width=\"1.8\"");
+                if it.kind == 1 {
+                    push_bytes(&mut out, b" stroke-dasharray=\"6 4\"");
+                }
+                push_bytes(&mut out, b" marker-end=\"");
+                push_bytes(&mut out, marker);
+                push_bytes(&mut out, b"\"/>\n");
+                emit_multiline_svg_text(&mut out, mx, ay.saturating_sub(12), it.text.as_slice(), pal.text, 12, false);
+            }
+        } else if it.kind == 2 {
+            let f_idx = if it.from < 1024 { it.from as u32 } else { 0 };
+            let t_idx = if it.to < 1024 { it.to as u32 } else { 0 };
+            let x1 = seq_lifeline_x(f_idx, col_spacing, margin_x, box_w);
+            let x2 = seq_lifeline_x(t_idx, col_spacing, margin_x, box_w);
+            let mx = if x1 < 999999 && x2 < 999999 { bezier_midpoint_x(x1, x2) } else { x1 };
+            let (tw, _) = measure_multiline_text(it.text.as_slice());
+            let span = if x2 > x1 { x2.saturating_sub(x1) } else { x1.saturating_sub(x2) };
+            let nw = if span.saturating_add(80) > tw.saturating_add(28) {
+                span.saturating_add(80)
+            } else {
+                tw.saturating_add(28)
+            };
+            let nh: u32 = 32;
+            push_bytes(&mut out, b"<rect x=\"");
+            push_u32(&mut out, mx.saturating_sub(nw / 2));
+            push_bytes(&mut out, b"\" y=\"");
+            push_u32(&mut out, y.saturating_add(4));
+            push_bytes(&mut out, b"\" width=\"");
+            push_u32(&mut out, nw);
+            push_bytes(&mut out, b"\" height=\"");
+            push_u32(&mut out, nh);
+            push_bytes(&mut out, b"\" rx=\"6\" fill=\"");
+            push_bytes(&mut out, pal.note_bg);
+            push_bytes(&mut out, b"\" stroke=\"");
+            push_bytes(&mut out, pal.note_stroke);
+            push_bytes(&mut out, b"\" stroke-width=\"1.4\"/>\n");
+            emit_multiline_svg_text(&mut out, mx, y.saturating_add(20), it.text.as_slice(), pal.note_text, 12, false);
+        } else if it.kind == 4 {
+            let fx = margin_x.saturating_sub(14);
+            let fw = cw.saturating_sub(margin_x.saturating_mul(2)).saturating_add(28);
+            push_bytes(&mut out, b"<line x1=\"");
+            push_u32(&mut out, fx);
+            push_bytes(&mut out, b"\" y1=\"");
+            push_u32(&mut out, y.saturating_add(4));
+            push_bytes(&mut out, b"\" x2=\"");
+            push_u32(&mut out, fx.saturating_add(fw));
+            push_bytes(&mut out, b"\" y2=\"");
+            push_u32(&mut out, y.saturating_add(4));
+            push_bytes(&mut out, b"\" stroke=\"");
+            push_bytes(&mut out, pal.block_stroke);
+            push_bytes(&mut out, b"\" stroke-width=\"1.2\" stroke-dasharray=\"4 4\"/>\n");
+            if it.text.len() > 0 {
+                push_bytes(&mut out, b"<text x=\"");
+                push_u32(&mut out, fx.saturating_add(12));
+                push_bytes(&mut out, b"\" y=\"");
+                push_u32(&mut out, y.saturating_add(18));
+                push_bytes(&mut out, b"\" fill=\"");
+                push_bytes(&mut out, pal.muted_text);
+                push_bytes(&mut out, b"\" font-size=\"11\" font-weight=\"600\">[else ");
+                push_xml_escaped(&mut out, it.text.as_slice());
+                push_bytes(&mut out, b"]</text>\n");
+            }
+        }
+        mi = mi.saturating_add(1);
+    }
+
+    // 4. Top & bottom participant cards
+    let mut pj: usize = 0;
+    while pj < d.participants.len() {
+        let idx_safe = if pj < 1024 { pj as u32 } else { 1023 };
+        let lx = seq_lifeline_x(idx_safe, col_spacing, margin_x, box_w);
+        emit_participant_card(&mut out, lx, top_y, box_w, box_h, &d.participants[pj], pal);
+        emit_participant_card(&mut out, lx, bot_y, box_w, box_h, &d.participants[pj], pal);
+        pj = pj.saturating_add(1);
+    }
+
+    emit_svg_footer(&mut out);
+    out
+}

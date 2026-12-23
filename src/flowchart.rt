@@ -1,0 +1,1085 @@
+// Copyright 2026 apenugon / maraca contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Flowchart (`flowchart TD/LR/RL/BT`, `graph`) and State Diagram (`stateDiagram-v2`)
+//! parser, cycle-safe Sugiyama layered layout engine, and crisp SVG renderer.
+
+use std::vec::Vec;
+use merm_core::{bezier_midpoint_x, clamp_canvas_dim, node_box_dims};
+use crate::theme::{Palette, emit_svg_footer, emit_svg_header};
+use crate::xml::{
+    clone_bytes, emit_multiline_svg_text, eq_bytes, eq_ignore_ascii_case, find_byte,
+    find_subslice, measure_multiline_text, push_bytes, push_u32, push_xml_escaped,
+    slice_from, slice_safe, starts_with, starts_with_ci, strip_quotes, trim_bytes,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    TD,
+    LR,
+    BT,
+    RL,
+}
+
+// Node shape codes matching merm_core::node_box_dims:
+// 0=rect, 1=rounded, 2=stadium, 3=diamond, 4=circle, 5=subroutine, 6=cylinder
+// 7=state_start (filled dot), 8=state_end (bullseye)
+#[derive(Drop)]
+pub struct Node {
+    pub id: Vec<u8>,
+    pub label: Vec<u8>,
+    pub shape: u32,
+    pub subgraph_idx: i32,
+    pub layer: u32,
+    pub order: u32,
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+// Edge style: 0=solid arrow (-->), 1=dashed arrow (-.->), 2=thick arrow (==>), 3=solid line (---)
+#[derive(Drop)]
+pub struct Edge {
+    pub from: usize,
+    pub to: usize,
+    pub label: Vec<u8>,
+    pub style: u32,
+}
+
+#[derive(Drop)]
+pub struct Subgraph {
+    pub title: Vec<u8>,
+}
+
+#[derive(Drop)]
+pub struct FlowGraph {
+    pub dir: Direction,
+    pub is_state: bool,
+    pub nodes: Vec<Node>,
+    pub edges: Vec<Edge>,
+    pub subgraphs: Vec<Subgraph>,
+}
+
+#[partial]
+fn find_or_add_node(
+    g: &mut FlowGraph,
+    id: &[u8],
+    label: Option<&[u8]>,
+    shape: Option<u32>,
+    sg: i32,
+) -> usize {
+    let mut i: usize = 0;
+    while i < g.nodes.len() {
+        if eq_bytes(g.nodes[i].id.as_slice(), id) {
+            if let Some(lbl) = label {
+                if lbl.len() > 0 {
+                    g.nodes[i].label = clone_bytes(lbl);
+                }
+            }
+            if let Some(sh) = shape {
+                g.nodes[i].shape = sh;
+            }
+            if g.nodes[i].subgraph_idx < 0 && sg >= 0 {
+                g.nodes[i].subgraph_idx = sg;
+            }
+            return i;
+        }
+        i = i + 1;
+    }
+    let idx = g.nodes.len();
+    let lbl_vec = match label {
+        Some(l) if l.len() > 0 => clone_bytes(l),
+        _ => clone_bytes(id),
+    };
+    let sh = match shape {
+        Some(s) => s,
+        None => if g.is_state { 1 } else { 0 },
+    };
+    g.nodes.push(Node {
+        id: clone_bytes(id),
+        label: lbl_vec,
+        shape: sh,
+        subgraph_idx: sg,
+        layer: 0,
+        order: 0,
+        x: 0,
+        y: 0,
+        w: 96,
+        h: 44,
+    });
+    idx
+}
+
+/// Parse a node token like `A[API Gateway]`, `B{Auth OK?}`, `C([Start])`, `D[(Postgres)]`,
+/// `E((End))`, `F[[Worker]]`, `G(Rounded)`, or plain `A`.
+#[partial]
+fn parse_node_token(g: &mut FlowGraph, raw: &[u8], sg: i32) -> Option<usize> {
+    let t = trim_bytes(raw);
+    if t.len() == 0 {
+        return None;
+    }
+    if g.is_state && eq_bytes(t, b"[*]") {
+        let idx = find_or_add_node(g, b"__state_star__", Some(b""), Some(7), sg);
+        return Some(idx);
+    }
+
+    // Find first shape delimiter: `[`, `(`, `{`
+    let mut delim_pos: usize = t.len();
+    let mut i: usize = 0;
+    while i < t.len() {
+        let c = t[i];
+        if c == b'[' || c == b'(' || c == b'{' {
+            delim_pos = i;
+            break;
+        }
+        i = i + 1;
+    }
+
+    if delim_pos == 0 {
+        return None;
+    }
+    if delim_pos >= t.len() {
+        // Plain identifier (strip optional trailing `:::className`)
+        let id = match find_subslice(t, b":::") {
+            Some(p) => trim_bytes(slice_safe(t, 0, p)),
+            None => t,
+        };
+        if id.len() == 0 {
+            return None;
+        }
+        return Some(find_or_add_node(g, id, None, None, sg));
+    }
+
+    let id = trim_bytes(slice_safe(t, 0, delim_pos));
+    let rest_all = slice_safe(t, delim_pos, t.len());
+    let rest = match find_subslice(rest_all, b":::") {
+        Some(p) => trim_bytes(slice_safe(rest_all, 0, p)),
+        None => trim_bytes(rest_all),
+    };
+    if id.len() == 0 {
+        return None;
+    }
+
+    let (shape, inner) = if rest.len() >= 4 && starts_with(rest, b"([") && rest[rest.len() - 2] == b']' && rest[rest.len() - 1] == b')' {
+        (2u32, &rest[2..rest.len() - 2])
+    } else if rest.len() >= 4 && starts_with(rest, b"[(") && rest[rest.len() - 2] == b')' && rest[rest.len() - 1] == b']' {
+        (6u32, &rest[2..rest.len() - 2])
+    } else if rest.len() >= 4 && starts_with(rest, b"[[") && rest[rest.len() - 2] == b']' && rest[rest.len() - 1] == b']' {
+        (5u32, &rest[2..rest.len() - 2])
+    } else if rest.len() >= 4 && starts_with(rest, b"((") && rest[rest.len() - 2] == b')' && rest[rest.len() - 1] == b')' {
+        (4u32, &rest[2..rest.len() - 2])
+    } else if rest.len() >= 4 && starts_with(rest, b"{{") && rest[rest.len() - 2] == b'}' && rest[rest.len() - 1] == b'}' {
+        (3u32, &rest[2..rest.len() - 2])
+    } else if rest.len() >= 4 && starts_with(rest, b"[/") && rest[rest.len() - 2] == b'/' && rest[rest.len() - 1] == b']' {
+        (1u32, &rest[2..rest.len() - 2])
+    } else if rest.len() >= 4 && starts_with(rest, b"[\\") && rest[rest.len() - 2] == b'\\' && rest[rest.len() - 1] == b']' {
+        (1u32, &rest[2..rest.len() - 2])
+    } else if rest.len() >= 2 && rest[0] == b'[' && rest[rest.len() - 1] == b']' {
+        (0u32, &rest[1..rest.len() - 1])
+    } else if rest.len() >= 2 && rest[0] == b'(' && rest[rest.len() - 1] == b')' {
+        (1u32, &rest[1..rest.len() - 1])
+    } else if rest.len() >= 2 && rest[0] == b'{' && rest[rest.len() - 1] == b'}' {
+        (3u32, &rest[1..rest.len() - 1])
+    } else {
+        (0u32, rest)
+    };
+
+    let clean_lbl = strip_quotes(inner);
+    Some(find_or_add_node(g, id, Some(clean_lbl), Some(shape), sg))
+}
+
+/// Find the earliest flowchart edge operator in `line`, returning `(pos, op_len, style)`.
+#[partial]
+fn find_edge_op(line: &[u8]) -> Option<(usize, usize, u32)> {
+    // Scan outside brackets/quotes so `-->` inside a label doesn't falsely split.
+    let mut depth: u32 = 0;
+    let mut in_quote = false;
+    let mut i: usize = 0;
+    while i < line.len() {
+        let c = line[i];
+        if c == b'"' {
+            in_quote = !in_quote;
+            i = i + 1;
+            continue;
+        }
+        if !in_quote {
+            if c == b'[' || c == b'(' || c == b'{' {
+                depth = depth.saturating_add(1);
+                i = i + 1;
+                continue;
+            }
+            if (c == b']' || c == b')' || c == b'}') && depth > 0 {
+                depth = depth.saturating_sub(1);
+                i = i + 1;
+                continue;
+            }
+            if depth == 0 {
+                let tail = &line[i..line.len()];
+                if starts_with(tail, b"-.->") {
+                    return Some((i, 4, 1));
+                }
+                if starts_with(tail, b"-.-") {
+                    return Some((i, 3, 1));
+                }
+                if starts_with(tail, b"==>") {
+                    return Some((i, 3, 2));
+                }
+                if starts_with(tail, b"--->") {
+                    return Some((i, 4, 0));
+                }
+                if starts_with(tail, b"-->") {
+                    return Some((i, 3, 0));
+                }
+                if starts_with(tail, b"---") {
+                    return Some((i, 3, 3));
+                }
+            }
+        }
+        i = i + 1;
+    }
+    None
+}
+
+#[partial]
+pub fn parse_flowchart(input: &[u8], is_state: bool) -> FlowGraph {
+    let mut g = FlowGraph {
+        dir: Direction::TD,
+        is_state,
+        nodes: Vec::new(),
+        edges: Vec::new(),
+        subgraphs: Vec::new(),
+    };
+
+    let mut sg_stack: Vec<i32> = Vec::new();
+    let mut pos: usize = 0;
+    let mut first_line = true;
+    let mut in_note_block = false;
+
+    while pos < input.len() {
+        let mut eol = pos;
+        while eol < input.len() && input[eol] != b'\n' {
+            eol = eol + 1;
+        }
+        let raw_line = slice_safe(input, pos, eol);
+        pos = if eol < input.len() { eol + 1 } else { input.len() };
+
+        // Strip `%%` comments
+        let line_no_cmt = match find_subslice(raw_line, b"%%") {
+            Some(p) => slice_safe(raw_line, 0, p),
+            None => raw_line,
+        };
+        let line = trim_bytes(line_no_cmt);
+        if line.len() == 0 {
+            continue;
+        }
+
+        if in_note_block {
+            if eq_ignore_ascii_case(line, b"end note") {
+                in_note_block = false;
+            }
+            continue;
+        }
+        if starts_with_ci(line, b"note ") {
+            if find_byte(line, b':').is_none() {
+                in_note_block = true;
+            }
+            continue;
+        }
+
+        if first_line {
+            first_line = false;
+            if starts_with_ci(line, b"flowchart") || starts_with_ci(line, b"graph") {
+                if find_subslice(line, b"LR").is_some() || find_subslice(line, b"lr").is_some() {
+                    g.dir = Direction::LR;
+                } else if find_subslice(line, b"RL").is_some() || find_subslice(line, b"rl").is_some() {
+                    g.dir = Direction::RL;
+                } else if find_subslice(line, b"BT").is_some() || find_subslice(line, b"bt").is_some() {
+                    g.dir = Direction::BT;
+                } else {
+                    g.dir = Direction::TD;
+                }
+                continue;
+            }
+            if starts_with_ci(line, b"statediagram") {
+                continue;
+            }
+        }
+
+        // Top-level direction override only (ignore subgraph-local direction)
+        if starts_with_ci(line, b"direction ") {
+            if sg_stack.len() == 0 {
+                let d = trim_bytes(slice_safe(line, 10, line.len()));
+                if eq_ignore_ascii_case(d, b"LR") {
+                    g.dir = Direction::LR;
+                } else if eq_ignore_ascii_case(d, b"RL") {
+                    g.dir = Direction::RL;
+                } else if eq_ignore_ascii_case(d, b"BT") {
+                    g.dir = Direction::BT;
+                } else {
+                    g.dir = Direction::TD;
+                }
+            }
+            continue;
+        }
+
+        // Ignore styling directives cleanly
+        if starts_with_ci(line, b"classdef ")
+            || starts_with_ci(line, b"class ")
+            || starts_with_ci(line, b"style ")
+            || starts_with_ci(line, b"linkstyle ")
+            || starts_with_ci(line, b"click ")
+        {
+            continue;
+        }
+
+        // Subgraph open/close
+        if starts_with_ci(line, b"subgraph ") || eq_ignore_ascii_case(line, b"subgraph") {
+            let rest = if line.len() > 9 { trim_bytes(slice_safe(line, 9, line.len())) } else { b"Group" };
+            // Extract title from `id [Title]` or plain `Title`
+            let title = match find_byte(rest, b'[') {
+                Some(lp) if rest.len() > lp.saturating_add(1) && rest[rest.len() - 1] == b']' => {
+                    strip_quotes(slice_safe(rest, lp.saturating_add(1), rest.len() - 1))
+                }
+                _ => strip_quotes(rest),
+            };
+            let sg_id_u32 = if g.subgraphs.len() < 1000000 { g.subgraphs.len() as u32 } else { 1000000 };
+            let sg_id = if sg_id_u32 < 2147483647 { sg_id_u32 as i32 } else { 2147483647 };
+            g.subgraphs.push(Subgraph { title: clone_bytes(title) });
+            sg_stack.push(sg_id);
+            continue;
+        }
+        if eq_ignore_ascii_case(line, b"end") {
+            let _ = sg_stack.pop();
+            continue;
+        }
+
+        let cur_sg: i32 = if sg_stack.len() > 0 { sg_stack[sg_stack.len() - 1] } else { -1 };
+
+        // State alias: `state "Long Label" as s1`
+        if is_state && starts_with_ci(line, b"state ") {
+            let rest = trim_bytes(slice_safe(line, 6, line.len()));
+            if let Some(as_pos) = find_subslice(rest, b" as ") {
+                let lbl = strip_quotes(slice_safe(rest, 0, as_pos));
+                let id = trim_bytes(slice_safe(rest, as_pos.saturating_add(4), rest.len()));
+                if id.len() > 0 {
+                    let _ = find_or_add_node(&mut g, id, Some(lbl), Some(1), cur_sg);
+                    continue;
+                }
+            }
+        }
+
+        // State transition with `:` label: `s1 --> s2 : label`
+        if is_state {
+            if let Some((op_pos, op_len, style)) = find_edge_op(line) {
+                let left = trim_bytes(slice_safe(line, 0, op_pos));
+                let right_all = trim_bytes(slice_safe(line, op_pos.saturating_add(op_len), line.len()));
+                let (right, lbl) = match find_byte(right_all, b':') {
+                    Some(cp) => (
+                        trim_bytes(slice_safe(right_all, 0, cp)),
+                        trim_bytes(slice_safe(right_all, cp.saturating_add(1), right_all.len())),
+                    ),
+                    None => (right_all, &[][..]),
+                };
+                let u_opt = if eq_bytes(left, b"[*]") {
+                    Some(find_or_add_node(&mut g, b"__start__", Some(b""), Some(7), cur_sg))
+                } else {
+                    parse_node_token(&mut g, left, cur_sg)
+                };
+                let v_opt = if eq_bytes(right, b"[*]") {
+                    Some(find_or_add_node(&mut g, b"__end__", Some(b""), Some(8), cur_sg))
+                } else {
+                    parse_node_token(&mut g, right, cur_sg)
+                };
+                if let (Some(u), Some(v)) = (u_opt, v_opt) {
+                    if g.edges.len() < 16384 {
+                        g.edges.push(Edge { from: u, to: v, label: clone_bytes(lbl), style });
+                    }
+                }
+                continue;
+            }
+        }
+
+        // Chained flowchart edges: `A --> B -->|lbl| C`
+        let mut cursor = line;
+        let mut prev_node: Option<usize> = None;
+        let mut parsed_any_edge = false;
+        let mut chain_guard: u32 = 0;
+
+        while chain_guard < 32 {
+            chain_guard = chain_guard + 1;
+            if let Some((op_pos, op_len, style)) = find_edge_op(cursor) {
+                let left = trim_bytes(slice_safe(cursor, 0, op_pos));
+                let u_opt = if left.len() > 0 {
+                    parse_node_token(&mut g, left, cur_sg)
+                } else {
+                    prev_node
+                };
+                let mut after = trim_bytes(slice_safe(cursor, op_pos.saturating_add(op_len), cursor.len()));
+                let mut elbl: Vec<u8> = Vec::new();
+                if after.len() >= 2 && after[0] == b'|' {
+                    if let Some(p2) = find_byte(slice_safe(after, 1, after.len()), b'|') {
+                        elbl = clone_bytes(strip_quotes(slice_safe(after, 1, (1usize).saturating_add(p2))));
+                        after = trim_bytes(slice_safe(after, (2usize).saturating_add(p2), after.len()));
+                    }
+                }
+                // Check if another edge follows `after`
+                let (right_tok, next_cursor) = match find_edge_op(after) {
+                    Some((np, _, _)) => (trim_bytes(slice_safe(after, 0, np)), slice_safe(after, np, after.len())),
+                    None => (after, &[][..]),
+                };
+                let v_opt = parse_node_token(&mut g, right_tok, cur_sg);
+                if let (Some(u), Some(v)) = (u_opt, v_opt) {
+                    if g.edges.len() < 16384 {
+                        g.edges.push(Edge { from: u, to: v, label: elbl, style });
+                    }
+                    prev_node = Some(v);
+                    parsed_any_edge = true;
+                }
+                if next_cursor.len() == 0 {
+                    break;
+                }
+                cursor = next_cursor;
+            } else {
+                break;
+            }
+        }
+
+        if !parsed_any_edge {
+            let _ = parse_node_token(&mut g, line, cur_sg);
+        }
+    }
+
+    g
+}
+
+/// Cycle-safe Sugiyama layered layout with barycenter crossing minimization.
+/// Returns `(canvas_w, canvas_h)`.
+#[partial]
+pub fn layout_flowchart(g: &mut FlowGraph) -> (u32, u32) {
+    if g.nodes.len() == 0 {
+        return (320, 120);
+    }
+
+    // 1. Measure every node box using merm_core::node_box_dims
+    let mut i: usize = 0;
+    while i < g.nodes.len() {
+        let sh = g.nodes[i].shape;
+        if sh == 7 || sh == 8 {
+            g.nodes[i].w = 28;
+            g.nodes[i].h = 28;
+        } else {
+            let (tw, lines) = measure_multiline_text(g.nodes[i].label.as_slice());
+            let tw_safe = if tw < 999999 { tw } else { 999999 };
+            let ln_safe = if lines < 9999 { lines } else { 9999 };
+            let (w, h) = node_box_dims(tw_safe, ln_safe, sh);
+            g.nodes[i].w = w;
+            g.nodes[i].h = h;
+        }
+        i = i.saturating_add(1);
+    }
+
+    // 2. Cycle-safe longest-path layering: relax forward edges cleanly without
+    //    allowing back-edges (cycles) to inflate layer depth or create empty gaps.
+    let mut max_layer: u32 = 0;
+    let iter_cap: usize = if g.nodes.len() < 64 { g.nodes.len() } else { 64 };
+    let n_u32: u32 = if g.nodes.len() < 4096 { g.nodes.len() as u32 } else { 4096 };
+    let mut iter: usize = 0;
+    while iter < iter_cap {
+        let mut changed = false;
+        let mut ei: usize = 0;
+        while ei < g.edges.len() {
+            let u = g.edges[ei].from;
+            let v = g.edges[ei].to;
+            // Treat edges going to an earlier-declared node (v < u) when v already has
+            // a layer or is root 0 as a cycle back-edge so DAGs stay compact.
+            if u != v && u < g.nodes.len() && v < g.nodes.len() {
+                let is_back_edge = v < u && (v == 0 || g.nodes[v].layer <= g.nodes[u].layer);
+                if !is_back_edge {
+                    let cand = g.nodes[u].layer.saturating_add(1);
+                    if cand > g.nodes[v].layer && cand <= n_u32 && cand <= 512 {
+                        g.nodes[v].layer = cand;
+                        if cand > max_layer {
+                            max_layer = cand;
+                        }
+                        changed = true;
+                    }
+                }
+            }
+            ei = ei.saturating_add(1);
+        }
+        if !changed {
+            break;
+        }
+        iter = iter.saturating_add(1);
+    }
+
+    // Group node indices by layer
+    let num_layers: usize = (max_layer as usize).saturating_add(1);
+    let mut layers: Vec<Vec<usize>> = Vec::new();
+    let mut l: usize = 0;
+    while l < num_layers {
+        layers.push(Vec::new());
+        l = l.saturating_add(1);
+    }
+    let mut ni: usize = 0;
+    while ni < g.nodes.len() {
+        let ly = g.nodes[ni].layer as usize;
+        if ly < layers.len() {
+            let cur_len = layers[ly].len();
+            let ord: u32 = if cur_len < 1000000 { cur_len as u32 } else { 1000000 };
+            g.nodes[ni].order = ord;
+            layers[ly].push(ni);
+        }
+        ni = ni.saturating_add(1);
+    }
+
+    // 3. One-pass barycenter crossing reduction (insertion sort per layer by avg parent order)
+    let mut ly: usize = 1;
+    while ly < layers.len() {
+        let mut bary: Vec<u32> = Vec::new();
+        let mut k: usize = 0;
+        while k < layers[ly].len() {
+            let node_idx = layers[ly][k];
+            let mut sum: u32 = 0;
+            let mut pcnt: u32 = 0;
+            let mut ei: usize = 0;
+            while ei < g.edges.len() {
+                let u = g.edges[ei].from;
+                if g.edges[ei].to == node_idx && u < g.nodes.len() && node_idx < g.nodes.len() {
+                    if g.nodes[u].layer < g.nodes[node_idx].layer {
+                        sum = sum.saturating_add(g.nodes[u].order.saturating_mul(100));
+                        pcnt = pcnt.saturating_add(1);
+                    }
+                }
+                ei = ei.saturating_add(1);
+            }
+            if pcnt > 0 {
+                bary.push(sum / pcnt);
+            } else {
+                let k32: u32 = if k < 1000000 { k as u32 } else { 1000000 };
+                bary.push(k32.saturating_mul(100));
+            }
+            k = k.saturating_add(1);
+        }
+        // Insertion sort layers[ly] by bary
+        let layer = &mut layers[ly];
+        let mut a: usize = 1;
+        while a < layer.len() && a < bary.len() {
+            let mut b = a;
+            while b > 0 && b < bary.len() && b < layer.len() {
+                let bm1 = b - 1;
+                if bary[b] < bary[bm1] {
+                    let tmp_b = bary[b];
+                    bary[b] = bary[bm1];
+                    bary[bm1] = tmp_b;
+                    let tmp_n = layer[b];
+                    layer[b] = layer[bm1];
+                    layer[bm1] = tmp_n;
+                    b = bm1;
+                } else {
+                    break;
+                }
+            }
+            a = a.saturating_add(1);
+        }
+        let mut r: usize = 0;
+        while r < layer.len() {
+            let nid = layer[r];
+            if nid < g.nodes.len() {
+                let r32: u32 = if r < 1000000 { r as u32 } else { 1000000 };
+                g.nodes[nid].order = r32;
+            }
+            r = r.saturating_add(1);
+        }
+        ly = ly.saturating_add(1);
+    }
+
+    // 4. Assign centered X/Y coordinates (TD/BT vs LR/RL)
+    let margin: u32 = 56;
+    let gap_cross: u32 = 96;
+    let gap_main: u32 = 96;
+    let horiz = g.dir == Direction::LR || g.dir == Direction::RL;
+
+    let mut layer_cross_span: Vec<u32> = Vec::new();
+    let mut layer_main_thick: Vec<u32> = Vec::new();
+    let mut max_cross: u32 = 0;
+
+    let mut li: usize = 0;
+    while li < layers.len() {
+        let mut span: u32 = 0;
+        let mut thick: u32 = 0;
+        let mut j: usize = 0;
+        while j < layers[li].len() {
+            let nid = layers[li][j];
+            if nid < g.nodes.len() {
+                let nw = g.nodes[nid].w;
+                let nh = g.nodes[nid].h;
+                let (c_sz, m_sz) = if horiz { (nh, nw) } else { (nw, nh) };
+                if j > 0 {
+                    span = span.saturating_add(gap_cross);
+                }
+                span = span.saturating_add(c_sz);
+                if m_sz > thick {
+                    thick = m_sz;
+                }
+            }
+            j = j.saturating_add(1);
+        }
+        if span > max_cross {
+            max_cross = span;
+        }
+        layer_cross_span.push(span);
+        layer_main_thick.push(thick);
+        li = li.saturating_add(1);
+    }
+
+    let mut cursor_main: u32 = margin;
+    let mut step: usize = 0;
+    while step < layers.len() {
+        let li_eff = if g.dir == Direction::BT || g.dir == Direction::RL {
+            (layers.len() - 1).saturating_sub(step)
+        } else {
+            step
+        };
+        if li_eff < layers.len() && li_eff < layer_cross_span.len() && li_eff < layer_main_thick.len() {
+            let span = layer_cross_span[li_eff];
+            let thick = layer_main_thick[li_eff];
+            let offset_cross = margin.saturating_add((max_cross.saturating_sub(span)) / 2);
+            let mut cur_cross = offset_cross;
+
+            let mut j: usize = 0;
+            while j < layers[li_eff].len() {
+                let nid = layers[li_eff][j];
+                if nid < g.nodes.len() {
+                    let nw = g.nodes[nid].w;
+                    let nh = g.nodes[nid].h;
+                    if horiz {
+                        g.nodes[nid].x = cursor_main.saturating_add((thick.saturating_sub(nw)) / 2);
+                        g.nodes[nid].y = cur_cross;
+                        cur_cross = cur_cross.saturating_add(nh).saturating_add(gap_cross);
+                    } else {
+                        g.nodes[nid].x = cur_cross;
+                        g.nodes[nid].y = cursor_main.saturating_add((thick.saturating_sub(nh)) / 2);
+                        cur_cross = cur_cross.saturating_add(nw).saturating_add(gap_cross);
+                    }
+                }
+                j = j.saturating_add(1);
+            }
+            cursor_main = cursor_main.saturating_add(thick).saturating_add(gap_main);
+        }
+        step = step.saturating_add(1);
+    }
+
+    let raw_w = if horiz {
+        cursor_main.saturating_sub(gap_main).saturating_add(margin)
+    } else {
+        max_cross.saturating_add(margin.saturating_mul(2))
+    };
+    let raw_h = if horiz {
+        max_cross.saturating_add(margin.saturating_mul(2))
+    } else {
+        cursor_main.saturating_sub(gap_main).saturating_add(margin)
+    };
+    let (cw, _) = clamp_canvas_dim(raw_w);
+    let (ch, _) = clamp_canvas_dim(raw_h);
+    (cw, ch)
+}
+
+#[partial]
+fn emit_node_svg(out: &mut Vec<u8>, node: &Node, pal: &Palette) {
+    let x = node.x;
+    let y = node.y;
+    let w = node.w;
+    let h = node.h;
+    let cx = x.saturating_add(w / 2);
+    let cy = y.saturating_add(h / 2);
+
+    if node.shape == 7 {
+        // State start node: filled accent circle
+        push_bytes(out, b"<circle cx=\"");
+        push_u32(out, cx);
+        push_bytes(out, b"\" cy=\"");
+        push_u32(out, cy);
+        push_bytes(out, b"\" r=\"11\" fill=\"");
+        push_bytes(out, pal.accent_stroke);
+        push_bytes(out, b"\" filter=\"url(#cardShadow)\"/>\n");
+        return;
+    }
+    if node.shape == 8 {
+        // State end node: bullseye
+        push_bytes(out, b"<circle cx=\"");
+        push_u32(out, cx);
+        push_bytes(out, b"\" cy=\"");
+        push_u32(out, cy);
+        push_bytes(out, b"\" r=\"13\" fill=\"none\" stroke=\"");
+        push_bytes(out, pal.node_stroke);
+        push_bytes(out, b"\" stroke-width=\"2.5\"/>\n");
+        push_bytes(out, b"<circle cx=\"");
+        push_u32(out, cx);
+        push_bytes(out, b"\" cy=\"");
+        push_u32(out, cy);
+        push_bytes(out, b"\" r=\"7\" fill=\"");
+        push_bytes(out, pal.node_stroke);
+        push_bytes(out, b"\"/>\n");
+        return;
+    }
+
+    if node.shape == 3 {
+        // Diamond decision node
+        push_bytes(out, b"<polygon points=\"");
+        push_u32(out, cx);
+        push_bytes(out, b",");
+        push_u32(out, y);
+        push_bytes(out, b" ");
+        push_u32(out, x.saturating_add(w));
+        push_bytes(out, b",");
+        push_u32(out, cy);
+        push_bytes(out, b" ");
+        push_u32(out, cx);
+        push_bytes(out, b",");
+        push_u32(out, y.saturating_add(h));
+        push_bytes(out, b" ");
+        push_u32(out, x);
+        push_bytes(out, b",");
+        push_u32(out, cy);
+        push_bytes(out, b"\" fill=\"");
+        push_bytes(out, pal.diamond_fill);
+        push_bytes(out, b"\" stroke=\"");
+        push_bytes(out, pal.diamond_stroke);
+        push_bytes(out, b"\" stroke-width=\"1.8\" filter=\"url(#cardShadow)\"/>\n");
+    } else if node.shape == 4 {
+        // Circle node
+        let r = w / 2;
+        push_bytes(out, b"<circle cx=\"");
+        push_u32(out, cx);
+        push_bytes(out, b"\" cy=\"");
+        push_u32(out, cy);
+        push_bytes(out, b"\" r=\"");
+        push_u32(out, r);
+        push_bytes(out, b"\" fill=\"");
+        push_bytes(out, pal.accent_fill);
+        push_bytes(out, b"\" stroke=\"");
+        push_bytes(out, pal.accent_stroke);
+        push_bytes(out, b"\" stroke-width=\"1.8\" filter=\"url(#cardShadow)\"/>\n");
+    } else if node.shape == 6 {
+        // Cylinder / Database node
+        let rx = w / 2;
+        let ry: u32 = 8;
+        let body_y = y.saturating_add(ry);
+        let body_h = h.saturating_sub(ry * 2);
+        push_bytes(out, b"<path d=\"M ");
+        push_u32(out, x);
+        push_bytes(out, b" ");
+        push_u32(out, body_y);
+        push_bytes(out, b" L ");
+        push_u32(out, x);
+        push_bytes(out, b" ");
+        push_u32(out, body_y.saturating_add(body_h));
+        push_bytes(out, b" A ");
+        push_u32(out, rx);
+        push_bytes(out, b" ");
+        push_u32(out, ry);
+        push_bytes(out, b" 0 0 0 ");
+        push_u32(out, x.saturating_add(w));
+        push_bytes(out, b" ");
+        push_u32(out, body_y.saturating_add(body_h));
+        push_bytes(out, b" L ");
+        push_u32(out, x.saturating_add(w));
+        push_bytes(out, b" ");
+        push_u32(out, body_y);
+        push_bytes(out, b" Z\" fill=\"url(#nodeGrad)\" stroke=\"");
+        push_bytes(out, pal.accent_stroke);
+        push_bytes(out, b"\" stroke-width=\"1.8\" filter=\"url(#cardShadow)\"/>\n");
+        push_bytes(out, b"<ellipse cx=\"");
+        push_u32(out, cx);
+        push_bytes(out, b"\" cy=\"");
+        push_u32(out, body_y);
+        push_bytes(out, b"\" rx=\"");
+        push_u32(out, rx);
+        push_bytes(out, b"\" ry=\"");
+        push_u32(out, ry);
+        push_bytes(out, b"\" fill=\"");
+        push_bytes(out, pal.accent_fill);
+        push_bytes(out, b"\" stroke=\"");
+        push_bytes(out, pal.accent_stroke);
+        push_bytes(out, b"\" stroke-width=\"1.8\"/>\n");
+    } else {
+        // Rect (0), Rounded (1), Stadium (2), Subroutine (5)
+        let rx: u32 = if node.shape == 2 {
+            h / 2
+        } else if node.shape == 1 {
+            14
+        } else {
+            8
+        };
+        let fill_attr = if node.shape == 2 { pal.accent_fill } else { b"url(#nodeGrad)" };
+        let stroke_attr = if node.shape == 2 { pal.accent_stroke } else { pal.node_stroke };
+        push_bytes(out, b"<rect x=\"");
+        push_u32(out, x);
+        push_bytes(out, b"\" y=\"");
+        push_u32(out, y);
+        push_bytes(out, b"\" width=\"");
+        push_u32(out, w);
+        push_bytes(out, b"\" height=\"");
+        push_u32(out, h);
+        push_bytes(out, b"\" rx=\"");
+        push_u32(out, rx);
+        push_bytes(out, b"\" fill=\"");
+        push_bytes(out, fill_attr);
+        push_bytes(out, b"\" stroke=\"");
+        push_bytes(out, stroke_attr);
+        push_bytes(out, b"\" stroke-width=\"1.8\" filter=\"url(#cardShadow)\"/>\n");
+
+        if node.shape == 5 && w > 24 {
+            // Double inner vertical bars for subroutine
+            push_bytes(out, b"<line x1=\"");
+            push_u32(out, x.saturating_add(10));
+            push_bytes(out, b"\" y1=\"");
+            push_u32(out, y);
+            push_bytes(out, b"\" x2=\"");
+            push_u32(out, x.saturating_add(10));
+            push_bytes(out, b"\" y2=\"");
+            push_u32(out, y.saturating_add(h));
+            push_bytes(out, b"\" stroke=\"");
+            push_bytes(out, stroke_attr);
+            push_bytes(out, b"\" stroke-width=\"1.5\"/>\n");
+            push_bytes(out, b"<line x1=\"");
+            push_u32(out, x.saturating_add(w).saturating_sub(10));
+            push_bytes(out, b"\" y1=\"");
+            push_u32(out, y);
+            push_bytes(out, b"\" x2=\"");
+            push_u32(out, x.saturating_add(w).saturating_sub(10));
+            push_bytes(out, b"\" y2=\"");
+            push_u32(out, y.saturating_add(h));
+            push_bytes(out, b"\" stroke=\"");
+            push_bytes(out, stroke_attr);
+            push_bytes(out, b"\" stroke-width=\"1.5\"/>\n");
+        }
+    }
+
+    let text_cy = if node.shape == 6 { cy.saturating_add(4) } else { cy };
+    emit_multiline_svg_text(out, cx, text_cy, node.label.as_slice(), pal.text, 13, true);
+}
+
+#[partial]
+pub fn render_flowchart_svg(g: &FlowGraph, w: u32, h: u32, pal: &Palette) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    emit_svg_header(&mut out, w, h, pal);
+
+    // 1. Subgraph containers behind edges & nodes
+    let mut si: usize = 0;
+    while si < g.subgraphs.len() {
+        let mut min_x: u32 = u32::MAX;
+        let mut min_y: u32 = u32::MAX;
+        let mut max_x: u32 = 0;
+        let mut max_y: u32 = 0;
+        let mut found = false;
+        let mut ni: usize = 0;
+        while ni < g.nodes.len() {
+            let si_i32 = if si < 2147483647 { si as i32 } else { 2147483647 };
+            if g.nodes[ni].subgraph_idx == si_i32 {
+                found = true;
+                let nx = g.nodes[ni].x;
+                let ny = g.nodes[ni].y;
+                let nx2 = nx.saturating_add(g.nodes[ni].w);
+                let ny2 = ny.saturating_add(g.nodes[ni].h);
+                if nx < min_x { min_x = nx; }
+                if ny < min_y { min_y = ny; }
+                if nx2 > max_x { max_x = nx2; }
+                if ny2 > max_y { max_y = ny2; }
+            }
+            ni = ni + 1;
+        }
+        if found {
+            let sx = min_x.saturating_sub(18);
+            let sy = min_y.saturating_sub(34);
+            let sw = max_x.saturating_sub(min_x).saturating_add(36);
+            let sh = max_y.saturating_sub(min_y).saturating_add(52);
+            push_bytes(&mut out, b"<rect x=\"");
+            push_u32(&mut out, sx);
+            push_bytes(&mut out, b"\" y=\"");
+            push_u32(&mut out, sy);
+            push_bytes(&mut out, b"\" width=\"");
+            push_u32(&mut out, sw);
+            push_bytes(&mut out, b"\" height=\"");
+            push_u32(&mut out, sh);
+            push_bytes(&mut out, b"\" rx=\"10\" fill=\"");
+            push_bytes(&mut out, pal.subgraph_bg);
+            push_bytes(&mut out, b"\" fill-opacity=\"0.65\" stroke=\"");
+            push_bytes(&mut out, pal.subgraph_stroke);
+            push_bytes(&mut out, b"\" stroke-width=\"1.4\" stroke-dasharray=\"5 4\"/>\n");
+            push_bytes(&mut out, b"<text x=\"");
+            push_u32(&mut out, sx.saturating_add(12));
+            push_bytes(&mut out, b"\" y=\"");
+            push_u32(&mut out, sy.saturating_add(20));
+            push_bytes(&mut out, b"\" fill=\"");
+            push_bytes(&mut out, pal.subgraph_title);
+            push_bytes(&mut out, b"\" font-size=\"11\" font-weight=\"700\" letter-spacing=\"0.04em\">");
+            push_xml_escaped(&mut out, g.subgraphs[si].title.as_slice());
+            push_bytes(&mut out, b"</text>\n");
+        }
+        si = si + 1;
+    }
+
+    // 2. Smooth cubic Bezier edges + pill labels
+    let horiz = g.dir == Direction::LR || g.dir == Direction::RL;
+    let mut ei: usize = 0;
+    while ei < g.edges.len() {
+        let e = &g.edges[ei];
+        if e.from < g.nodes.len() && e.to < g.nodes.len() {
+            let u = &g.nodes[e.from];
+            let v = &g.nodes[e.to];
+            let ucx = u.x.saturating_add(u.w / 2);
+            let ucy = u.y.saturating_add(u.h / 2);
+            let vcx = v.x.saturating_add(v.w / 2);
+            let vcy = v.y.saturating_add(v.h / 2);
+
+            let stroke_w = if e.style == 2 { b"2.8" } else { b"1.7" };
+            let stroke_col = if e.style == 2 { pal.accent_stroke } else { pal.edge_stroke };
+            let marker = if e.style == 3 {
+                &b""[..]
+            } else if e.style == 2 {
+                &b" marker-end=\"url(#arrowAccent)\""[..]
+            } else {
+                &b" marker-end=\"url(#arrow)\""[..]
+            };
+
+            let (lx, ly) = if e.from == e.to {
+                // Self-loop arc on right side of node
+                let sx = u.x.saturating_add(u.w);
+                let sy1 = u.y.saturating_add(u.h / 3);
+                let sy2 = u.y.saturating_add(u.h.saturating_mul(2) / 3);
+                let cx1 = sx.saturating_add(44);
+                push_bytes(&mut out, b"<path d=\"M ");
+                push_u32(&mut out, sx);
+                push_bytes(&mut out, b" ");
+                push_u32(&mut out, sy1);
+                push_bytes(&mut out, b" C ");
+                push_u32(&mut out, cx1);
+                push_bytes(&mut out, b" ");
+                push_u32(&mut out, sy1.saturating_sub(24));
+                push_bytes(&mut out, b" ");
+                push_u32(&mut out, cx1);
+                push_bytes(&mut out, b" ");
+                push_u32(&mut out, sy2.saturating_add(24));
+                push_bytes(&mut out, b" ");
+                push_u32(&mut out, sx);
+                push_bytes(&mut out, b" ");
+                push_u32(&mut out, sy2);
+                push_bytes(&mut out, b"\" fill=\"none\" stroke=\"");
+                push_bytes(&mut out, stroke_col);
+                push_bytes(&mut out, b"\" stroke-width=\"");
+                push_bytes(&mut out, stroke_w);
+                push_bytes(&mut out, b"\"");
+                if e.style == 1 {
+                    push_bytes(&mut out, b" stroke-dasharray=\"5 4\"");
+                }
+                push_bytes(&mut out, marker);
+                push_bytes(&mut out, b"/>\n");
+                (sx.saturating_add(38), ucy)
+            } else if horiz {
+                let (x1, x2) = if ucx <= vcx {
+                    (u.x.saturating_add(u.w), v.x)
+                } else {
+                    (u.x, v.x.saturating_add(v.w))
+                };
+                let mx = if x1 < 999999 && x2 < 999999 { bezier_midpoint_x(x1, x2) } else { x1 };
+                let my = if ucy < 999999 && vcy < 999999 { bezier_midpoint_x(ucy, vcy) } else { ucy };
+                push_bytes(&mut out, b"<path d=\"M ");
+                push_u32(&mut out, x1);
+                push_bytes(&mut out, b" ");
+                push_u32(&mut out, ucy);
+                push_bytes(&mut out, b" C ");
+                push_u32(&mut out, mx);
+                push_bytes(&mut out, b" ");
+                push_u32(&mut out, ucy);
+                push_bytes(&mut out, b" ");
+                push_u32(&mut out, mx);
+                push_bytes(&mut out, b" ");
+                push_u32(&mut out, vcy);
+                push_bytes(&mut out, b" ");
+                push_u32(&mut out, x2);
+                push_bytes(&mut out, b" ");
+                push_u32(&mut out, vcy);
+                push_bytes(&mut out, b"\" fill=\"none\" stroke=\"");
+                push_bytes(&mut out, stroke_col);
+                push_bytes(&mut out, b"\" stroke-width=\"");
+                push_bytes(&mut out, stroke_w);
+                push_bytes(&mut out, b"\"");
+                if e.style == 1 {
+                    push_bytes(&mut out, b" stroke-dasharray=\"5 4\"");
+                }
+                push_bytes(&mut out, marker);
+                push_bytes(&mut out, b"/>\n");
+                (mx, my)
+            } else {
+                let (y1, y2) = if ucy <= vcy {
+                    (u.y.saturating_add(u.h), v.y)
+                } else {
+                    (u.y, v.y.saturating_add(v.h))
+                };
+                let mx = if ucx < 999999 && vcx < 999999 { bezier_midpoint_x(ucx, vcx) } else { ucx };
+                let my = if y1 < 999999 && y2 < 999999 { bezier_midpoint_x(y1, y2) } else { y1 };
+                push_bytes(&mut out, b"<path d=\"M ");
+                push_u32(&mut out, ucx);
+                push_bytes(&mut out, b" ");
+                push_u32(&mut out, y1);
+                push_bytes(&mut out, b" C ");
+                push_u32(&mut out, ucx);
+                push_bytes(&mut out, b" ");
+                push_u32(&mut out, my);
+                push_bytes(&mut out, b" ");
+                push_u32(&mut out, vcx);
+                push_bytes(&mut out, b" ");
+                push_u32(&mut out, my);
+                push_bytes(&mut out, b" ");
+                push_u32(&mut out, vcx);
+                push_bytes(&mut out, b" ");
+                push_u32(&mut out, y2);
+                push_bytes(&mut out, b"\" fill=\"none\" stroke=\"");
+                push_bytes(&mut out, stroke_col);
+                push_bytes(&mut out, b"\" stroke-width=\"");
+                push_bytes(&mut out, stroke_w);
+                push_bytes(&mut out, b"\"");
+                if e.style == 1 {
+                    push_bytes(&mut out, b" stroke-dasharray=\"5 4\"");
+                }
+                push_bytes(&mut out, marker);
+                push_bytes(&mut out, b"/>\n");
+                (mx, my)
+            };
+
+            if e.label.len() > 0 {
+                let (tw, _) = measure_multiline_text(e.label.as_slice());
+                let pw = tw.saturating_add(16);
+                let ph: u32 = 22;
+                push_bytes(&mut out, b"<rect x=\"");
+                push_u32(&mut out, lx.saturating_sub(pw / 2));
+                push_bytes(&mut out, b"\" y=\"");
+                push_u32(&mut out, ly.saturating_sub(ph / 2));
+                push_bytes(&mut out, b"\" width=\"");
+                push_u32(&mut out, pw);
+                push_bytes(&mut out, b"\" height=\"");
+                push_u32(&mut out, ph);
+                push_bytes(&mut out, b"\" rx=\"11\" fill=\"");
+                push_bytes(&mut out, pal.edge_label_bg);
+                push_bytes(&mut out, b"\" stroke=\"");
+                push_bytes(&mut out, pal.edge_label_border);
+                push_bytes(&mut out, b"\" stroke-width=\"1\"/>\n");
+                emit_multiline_svg_text(&mut out, lx, ly, e.label.as_slice(), pal.muted_text, 11, false);
+            }
+        }
+        ei = ei + 1;
+    }
+
+    // 3. Nodes on top
+    let mut ni: usize = 0;
+    while ni < g.nodes.len() {
+        emit_node_svg(&mut out, &g.nodes[ni], pal);
+        ni = ni + 1;
+    }
+
+    emit_svg_footer(&mut out);
+    out
+}

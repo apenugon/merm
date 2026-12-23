@@ -1,0 +1,314 @@
+// Copyright 2026 apenugon / maraca contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `merm` — Zero-browser, formally verified Mermaid-to-SVG engine in one static
+//! x86-64 ELF binary compiled by Anthropic's Rattle compiler and verified by AnTT.
+//!
+//! Zero Chromium. Zero Node.js. Zero C/C++. Sub-millisecond SVG rendering with
+//! machine-checked XSS-free XML escaping and layout bounds (`merm_core`).
+
+#![targets("x86_64-linux")]
+
+mod er_class;
+mod flowchart;
+mod sequence;
+mod theme;
+mod xml;
+
+use std::env;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::process::ExitCode;
+use std::string::String;
+use std::time::Instant;
+use std::vec::Vec;
+
+use merm_core::classify_diagram_header;
+use crate::er_class::{parse_card_diagram, render_card_diagram_svg};
+use crate::flowchart::{layout_flowchart, parse_flowchart, render_flowchart_svg};
+use crate::sequence::{parse_sequence, render_sequence_svg};
+use crate::theme::{ThemeKind, get_palette};
+use crate::xml::{
+    eq_bytes, eq_ignore_ascii_case, find_subslice, push_bytes, push_u32,
+    slice_safe, to_lower_ascii, trim_bytes,
+};
+
+#[partial]
+fn detect_diagram_kind(input: &[u8]) -> u32 {
+    let mut pos: usize = 0;
+    while pos < input.len() {
+        let mut eol = pos;
+        while eol < input.len() && input[eol] != b'\n' {
+            eol = eol + 1;
+        }
+        let line = trim_bytes(slice_safe(input, pos, eol));
+        pos = if eol < input.len() { eol + 1 } else { input.len() };
+        if line.len() < 3 {
+            continue;
+        }
+        if line[0] == b'%' && line[1] == b'%' {
+            continue;
+        }
+        let b0 = to_lower_ascii(line[0]) as u32;
+        let b1 = to_lower_ascii(line[1]) as u32;
+        let b2 = to_lower_ascii(line[2]) as u32;
+        let k = classify_diagram_header(b0, b1, b2);
+        if k > 0 {
+            return k;
+        }
+        break;
+    }
+    1 // default to flowchart
+}
+
+/// Full end-to-end Mermaid -> SVG pipeline (parse + layout + XSS-safe SVG emit).
+#[partial]
+pub fn render_mermaid(input: &[u8], theme: ThemeKind) -> Vec<u8> {
+    let pal = get_palette(theme);
+    let kind = detect_diagram_kind(input);
+    if kind == 2 {
+        let d = parse_sequence(input);
+        render_sequence_svg(&d, &pal)
+    } else if kind == 3 {
+        let mut g = parse_flowchart(input, true);
+        let (w, h) = layout_flowchart(&mut g);
+        render_flowchart_svg(&g, w, h, &pal)
+    } else if kind == 4 {
+        let mut d = parse_card_diagram(input, true);
+        render_card_diagram_svg(&mut d, &pal)
+    } else if kind == 5 {
+        let mut d = parse_card_diagram(input, false);
+        render_card_diagram_svg(&mut d, &pal)
+    } else {
+        let mut g = parse_flowchart(input, false);
+        let (w, h) = layout_flowchart(&mut g);
+        render_flowchart_svg(&g, w, h, &pal)
+    }
+}
+
+#[partial]
+fn parse_u32_simple(b: &[u8]) -> u32 {
+    let mut acc: u32 = 0;
+    let mut i: usize = 0;
+    while i < b.len() {
+        let c = b[i];
+        if c >= b'0' && c <= b'9' {
+            acc = acc.saturating_mul(10).saturating_add((c - b'0') as u32);
+        }
+        i = i + 1;
+    }
+    acc
+}
+
+#[partial]
+#[unconfined]
+fn print_help() {
+    let msg = b"merm 0.1.0 - Zero-browser, formally verified Mermaid-to-SVG engine (Rattle + AnTT)\n\n\
+USAGE:\n\
+  merm [INPUT.mmd] [-o OUTPUT.svg] [--theme dark|light|github] [--check] [--bench N]\n\n\
+EXAMPLES:\n\
+  merm arch.mmd -o arch.svg\n\
+  cat seq.mmd | merm --theme github > seq.svg\n\
+  merm arch.mmd --bench 1000\n\n\
+DIAGRAMS:\n\
+  flowchart (TD/LR/RL/BT) & graph, sequenceDiagram, stateDiagram-v2, erDiagram, classDiagram\n";
+    let mut out = io::stdout();
+    let _ = out.write_all(msg);
+}
+
+#[partial]
+#[unconfined]
+fn main() -> ExitCode {
+    let mut argv: Vec<Vec<u8>> = Vec::new();
+    let mut it = env::args();
+    while let Some(b) = it.next_bytes() {
+        argv.push(b.to_vec());
+    }
+
+    let mut input_path: Option<Vec<u8>> = None;
+    let mut output_path: Option<Vec<u8>> = None;
+    let mut theme = ThemeKind::Dark;
+    let mut check_only = false;
+    let mut bench_iters: u32 = 0;
+
+    let mut i: usize = 1;
+    while i < argv.len() {
+        let arg = argv[i].as_slice();
+        if eq_bytes(arg, b"-h") || eq_bytes(arg, b"--help") {
+            print_help();
+            return ExitCode::SUCCESS;
+        } else if eq_bytes(arg, b"-V") || eq_bytes(arg, b"--version") {
+            let mut out = io::stdout();
+            let _ = out.write_all(b"merm 0.1.0 (Rattle + AnTT verified static ELF)\n");
+            return ExitCode::SUCCESS;
+        } else if eq_bytes(arg, b"--check") {
+            check_only = true;
+        } else if (eq_bytes(arg, b"-o") || eq_bytes(arg, b"--output")) && i + 1 < argv.len() {
+            i = i + 1;
+            output_path = Some(argv[i].clone());
+        } else if (eq_bytes(arg, b"-t") || eq_bytes(arg, b"--theme")) && i + 1 < argv.len() {
+            i = i + 1;
+            let tv = argv[i].as_slice();
+            if eq_ignore_ascii_case(tv, b"light") {
+                theme = ThemeKind::Light;
+            } else if eq_ignore_ascii_case(tv, b"github") {
+                theme = ThemeKind::Github;
+            } else {
+                theme = ThemeKind::Dark;
+            }
+        } else if eq_bytes(arg, b"--bench") {
+            if i + 1 < argv.len() {
+                let n = parse_u32_simple(argv[i + 1].as_slice());
+                if n > 0 {
+                    bench_iters = n;
+                    i = i + 1;
+                } else {
+                    bench_iters = 1000;
+                }
+            } else {
+                bench_iters = 1000;
+            }
+        } else if arg.len() > 0 && arg[0] != b'-' {
+            input_path = Some(argv[i].clone());
+        }
+        i = i + 1;
+    }
+
+    // Read input from file or stdin
+    let input_bytes: Vec<u8> = match input_path {
+        Some(ref p) => match String::from_utf8(p.clone()) {
+            Ok(ps) => match fs::read(ps) {
+                Ok(b) => b,
+                Err(_) => {
+                    let mut err = io::stderr();
+                    let _ = err.write_all(b"merm: error reading input file\n");
+                    return ExitCode::FAILURE;
+                }
+            },
+            Err(_) => {
+                let mut err = io::stderr();
+                let _ = err.write_all(b"merm: invalid utf-8 input path\n");
+                return ExitCode::FAILURE;
+            }
+        },
+        None => {
+            let mut buf: Vec<u8> = Vec::new();
+            let mut stdin = io::stdin();
+            let _ = stdin.read_to_end(&mut buf);
+            buf
+        }
+    };
+
+    if bench_iters > 0 {
+        // Warmup
+        let mut last_len: usize = 0;
+        let mut w: u32 = 0;
+        while w < 20 {
+            let svg = render_mermaid(input_bytes.as_slice(), theme);
+            last_len = svg.len();
+            w = w + 1;
+        }
+        let start = Instant::now();
+        let mut k: u32 = 0;
+        let mut total_bytes: u64 = 0;
+        while k < bench_iters {
+            let svg = render_mermaid(input_bytes.as_slice(), theme);
+            total_bytes = total_bytes.wrapping_add(svg.len() as u64);
+            k = k + 1;
+        }
+        let nanos_val = start.elapsed().as_nanos();
+        let max_u64: u128 = 18446744073709551615;
+        let elapsed_ns: u64 = if nanos_val < max_u64 { nanos_val as u64 } else { 18446744073709551615 };
+        let us_x10: u64 = (elapsed_ns / 100) / (bench_iters as u64);
+        let us_whole: u64 = us_x10 / 10;
+        let us_whole_u32: u32 = if us_whole < 4294967295 { us_whole as u32 } else { 4294967295 };
+        let mut report: Vec<u8> = Vec::new();
+        push_bytes(&mut report, b"merm bench: ");
+        push_u32(&mut report, bench_iters);
+        push_bytes(&mut report, b" renders | ");
+        push_u32(&mut report, us_whole_u32);
+        push_bytes(&mut report, b".");
+        push_u32(&mut report, (us_x10 % 10) as u32);
+        push_bytes(&mut report, b" us/diagram | svg=");
+        let last_len_u32 = if last_len < 1000000 { last_len as u32 } else { 1000000 };
+        push_u32(&mut report, last_len_u32);
+        push_bytes(&mut report, b" B\n");
+        if total_bytes == 0xffff_ffff_ffff_ffff {
+            push_bytes(&mut report, b"!");
+        }
+        let mut out = io::stdout();
+        let _ = out.write_all(report.as_slice());
+        return ExitCode::SUCCESS;
+    }
+
+    let svg = render_mermaid(input_bytes.as_slice(), theme);
+
+    if check_only {
+        let mut msg: Vec<u8> = Vec::new();
+        push_bytes(&mut msg, b"merm: ok (svg=");
+        let svg_len_u32 = if svg.len() < 1000000 { svg.len() as u32 } else { 1000000 };
+        push_u32(&mut msg, svg_len_u32);
+        push_bytes(&mut msg, b" bytes)\n");
+        let mut out = io::stdout();
+        let _ = out.write_all(msg.as_slice());
+        return ExitCode::SUCCESS;
+    }
+
+    match output_path {
+        Some(ref p) => match String::from_utf8(p.clone()) {
+            Ok(ps) => match fs::write(ps, svg.as_slice()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => {
+                    let mut err = io::stderr();
+                    let _ = err.write_all(b"merm: error writing output file\n");
+                    return ExitCode::FAILURE;
+                }
+            },
+            Err(_) => {
+                let mut err = io::stderr();
+                let _ = err.write_all(b"merm: invalid utf-8 output path\n");
+                ExitCode::FAILURE
+            }
+        },
+        None => {
+            let mut out = io::stdout();
+            let _ = out.write_all(svg.as_slice());
+            let _ = out.flush();
+            ExitCode::SUCCESS
+        }
+    }
+}
+
+// ===== END-TO-END TESTS (ALL 5 DIAGRAM TYPES + XSS SAFETY + CYCLE SAFETY) =====
+
+#[test]
+#[unconfined]
+pub fn test_flowchart_and_xss_escaping() {
+    let src = b"flowchart LR\n  A([Client]) -->|HTTP| B[API <script>alert(1)</script>]\n  B --> C{Valid?}\n  C -->|Yes| D[(Postgres)]\n  C -.->|Retry| A\n";
+    let svg = render_mermaid(src, ThemeKind::Dark);
+    assert!(find_subslice(svg.as_slice(), b"<svg ").is_some());
+    assert!(find_subslice(svg.as_slice(), b"</svg>").is_some());
+    // Raw <script> MUST NEVER appear in emitted SVG!
+    assert!(find_subslice(svg.as_slice(), b"<script>").is_none());
+    assert!(find_subslice(svg.as_slice(), b"&lt;script&gt;").is_some());
+}
+
+#[test]
+#[unconfined]
+pub fn test_sequence_state_er_class() {
+    let seq = b"sequenceDiagram\n  actor U as User\n  participant A as API\n  U->>A: Login\n  alt ok\n    A-->>U: 200 JWT\n  else fail\n    A-->>U: 401\n  end\n";
+    let s1 = render_mermaid(seq, ThemeKind::Dark);
+    assert!(find_subslice(s1.as_slice(), b"200 JWT").is_some());
+
+    let st = b"stateDiagram-v2\n  [*] --> Idle\n  Idle --> Running : start\n  Running --> [*]\n";
+    let s2 = render_mermaid(st, ThemeKind::Light);
+    assert!(find_subslice(s2.as_slice(), b"Running").is_some());
+
+    let er = b"erDiagram\n  USER ||--o{ ORDER : places\n  USER {\n    int id PK\n    string email\n  }\n";
+    let s3 = render_mermaid(er, ThemeKind::Github);
+    assert!(find_subslice(s3.as_slice(), b"USER").is_some());
+
+    let cl = b"classDiagram\n  Animal <|-- Duck\n  class Duck {\n    +swim()\n  }\n";
+    let s4 = render_mermaid(cl, ThemeKind::Dark);
+    assert!(find_subslice(s4.as_slice(), b"Duck").is_some());
+}

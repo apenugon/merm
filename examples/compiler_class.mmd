@@ -1,0 +1,70 @@
+classDiagram
+    class ASTNode {
+        <<abstract>>
+        +String nodeType
+        +Position position
+        +Vector children
+        +Map metadata
+        +accept(Visitor v)
+        +traverse() Vector
+    }
+    
+    class FlowGraph {
+        -Vector edges
+        -Map nodes
+        -LayoutConfig layoutConfig
+        +addNode(String id, NodeData data)
+        +addEdge(String from, String to)
+        +removeNode(String id)
+        +findPath(String from, String to)
+        +layout() Graph
+        +validate() boolean
+    }
+    
+    class LayoutEngine {
+        -int maxIterations
+        -double forceScale
+        -SpacingConfig spacing
+        +computeLayout(Graph g) Layout
+        +resolveConflicts(Graph g)
+        +optimizePositions(Graph g)
+        +getBoundingBox(Graph g) Rectangle
+    }
+    
+    class SvgEmitter {
+        -String outputDir
+        -SvgStyle style
+        +emit(Layout layout, String path)
+        +createDefs() String
+        +renderNode(Node n) String
+        +renderEdge(Edge e) String
+        +generateCss() String
+    }
+
+    ASTNode <|-- FlowGraph : "compiles to"
+    ASTNode *-- Vector : "contains children"
+    FlowGraph *-- Map : "holds nodes"
+    FlowGraph --> LayoutEngine : "uses for layout"
+    LayoutEngine --> SvgEmitter : "passes layout"
+    SvgEmitter ..> LayoutConfig : "reads styling"
+    
+    note right of ASTNode
+        Base class for all AST nodes
+        Visitors can traverse
+        without modifying structure
+    end note
+    
+    note right of FlowGraph
+        Compiled graph ready
+        for layout computation
+    end note
+    
+    note right of LayoutEngine
+        Force-directed layout
+        with iterative optimization
+    end note
+    
+    note right of SvgEmitter
+        Generates optimized SVG
+        with embedded CSS styling
+    end note

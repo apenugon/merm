@@ -1,0 +1,397 @@
+// Copyright 2026 apenugon / maraca contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! ER Diagram (`erDiagram`) and Class Diagram (`classDiagram`) parser,
+//! layered grid card layout, and SVG renderer.
+
+use std::vec::Vec;
+use merm_core::{bezier_midpoint_x, clamp_canvas_dim};
+use crate::theme::{Palette, emit_svg_footer, emit_svg_header};
+use crate::xml::{
+    clone_bytes, eq_bytes, find_byte, find_subslice, measure_multiline_text,
+    push_bytes, push_u32, push_xml_escaped, slice_from, slice_safe, starts_with_ci,
+    strip_quotes, trim_bytes,
+};
+
+#[derive(Drop)]
+pub struct CardNode {
+    pub name: Vec<u8>,
+    pub rows: Vec<Vec<u8>>,
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+// Rel kind: 0=assoc/ER, 1=inherit (<|--), 2=comp (*--), 3=aggr (o--), 4=dashed (..>)
+#[derive(Drop)]
+pub struct CardRel {
+    pub from: usize,
+    pub to: usize,
+    pub label: Vec<u8>,
+    pub kind: u32,
+}
+
+#[derive(Drop)]
+pub struct CardDiagram {
+    pub is_er: bool,
+    pub cards: Vec<CardNode>,
+    pub rels: Vec<CardRel>,
+}
+
+#[partial]
+fn find_or_add_card(d: &mut CardDiagram, name: &[u8]) -> usize {
+    let mut i: usize = 0;
+    while i < d.cards.len() {
+        if eq_bytes(d.cards[i].name.as_slice(), name) {
+            return i;
+        }
+        i = i + 1;
+    }
+    let idx = d.cards.len();
+    d.cards.push(CardNode {
+        name: clone_bytes(name),
+        rows: Vec::new(),
+        x: 0,
+        y: 0,
+        w: 160,
+        h: 48,
+    });
+    idx
+}
+
+#[partial]
+pub fn parse_card_diagram(input: &[u8], is_er: bool) -> CardDiagram {
+    let mut d = CardDiagram {
+        is_er,
+        cards: Vec::new(),
+        rels: Vec::new(),
+    };
+    let mut in_card: Option<usize> = None;
+    let mut pos: usize = 0;
+    while pos < input.len() {
+        let mut eol = pos;
+        while eol < input.len() && input[eol] != b'\n' {
+            eol = eol + 1;
+        }
+        let raw = slice_safe(input, pos, eol);
+        pos = if eol < input.len() { eol + 1 } else { input.len() };
+        let clean = match find_subslice(raw, b"%%") {
+            Some(p) => slice_safe(raw, 0, p),
+            None => raw,
+        };
+        let line = trim_bytes(clean);
+        if line.len() == 0 || starts_with_ci(line, b"erdiagram") || starts_with_ci(line, b"classdiagram") {
+            continue;
+        }
+
+        if let Some(ci) = in_card {
+            if eq_bytes(line, b"}") {
+                in_card = None;
+            } else if ci < d.cards.len() && d.cards[ci].rows.len() < 32 {
+                d.cards[ci].rows.push(clone_bytes(line));
+            }
+            continue;
+        }
+
+        // Block open: `ENTITY {` or `class Name {`
+        if line.len() > 0 && line[line.len() - 1] == b'{' {
+            let mut head = trim_bytes(slice_safe(line, 0, line.len() - 1));
+            if !is_er && starts_with_ci(head, b"class ") {
+                head = trim_bytes(slice_from(head, 6));
+            }
+            if head.len() > 0 {
+                let idx = find_or_add_card(&mut d, head);
+                in_card = Some(idx);
+            }
+            continue;
+        }
+
+        if is_er {
+            // ER relationship: `USER ||--o{ ORDER : places`
+            let rel_pos = find_subslice(line, b"--").or_else(|| find_subslice(line, b".."));
+            if let Some(rp) = rel_pos {
+                let mut ls = rp;
+                while ls > 0 && ls - 1 < line.len() && line[ls - 1] != b' ' && line[ls - 1] != b'\t' {
+                    ls = ls - 1;
+                }
+                let mut re = rp.saturating_add(2);
+                while re < line.len() && line[re] != b' ' && line[re] != b'\t' {
+                    re = re + 1;
+                }
+                let lhs = trim_bytes(slice_safe(line, 0, ls));
+                let card_op = trim_bytes(slice_safe(line, ls, re));
+                let rhs_all = trim_bytes(slice_safe(line, re, line.len()));
+                let (rhs, lbl) = match find_byte(rhs_all, b':') {
+                    Some(cp) => (trim_bytes(slice_safe(rhs_all, 0, cp)), trim_bytes(slice_safe(rhs_all, cp.saturating_add(1), rhs_all.len()))),
+                    None => (rhs_all, &[][..]),
+                };
+                if lhs.len() > 0 && rhs.len() > 0 {
+                    let u = find_or_add_card(&mut d, lhs);
+                    let v = find_or_add_card(&mut d, rhs);
+                    let mut full_lbl = clone_bytes(card_op);
+                    let lbl_clean = strip_quotes(lbl);
+                    if lbl_clean.len() > 0 {
+                        push_bytes(&mut full_lbl, b" ");
+                        push_bytes(&mut full_lbl, lbl_clean);
+                    }
+                    let kind = if find_subslice(card_op, b"..").is_some() { 4 } else { 0 };
+                    d.rels.push(CardRel { from: u, to: v, label: full_lbl, kind });
+                }
+            }
+        } else {
+            // Class member: `Foo : +bar()`
+            let class_op = if let Some(p) = find_subslice(line, b"<|--") {
+                Some((p, 4usize, 1u32))
+            } else if let Some(p) = find_subslice(line, b"--|>") {
+                Some((p, 4usize, 1u32))
+            } else if let Some(p) = find_subslice(line, b"*--") {
+                Some((p, 3usize, 2u32))
+            } else if let Some(p) = find_subslice(line, b"o--") {
+                Some((p, 3usize, 3u32))
+            } else if let Some(p) = find_subslice(line, b"..>") {
+                Some((p, 3usize, 4u32))
+            } else if let Some(p) = find_subslice(line, b"-->") {
+                Some((p, 3usize, 0u32))
+            } else {
+                None
+            };
+            if let Some((op_p, op_len, kind)) = class_op {
+                let lhs = trim_bytes(slice_safe(line, 0, op_p));
+                let rhs_all = trim_bytes(slice_safe(line, op_p.saturating_add(op_len), line.len()));
+                let (rhs, lbl) = match find_byte(rhs_all, b':') {
+                    Some(cp) => (trim_bytes(slice_safe(rhs_all, 0, cp)), trim_bytes(slice_safe(rhs_all, cp.saturating_add(1), rhs_all.len()))),
+                    None => (rhs_all, &[][..]),
+                };
+                if lhs.len() > 0 && rhs.len() > 0 {
+                    let u = find_or_add_card(&mut d, lhs);
+                    let v = find_or_add_card(&mut d, rhs);
+                    d.rels.push(CardRel { from: u, to: v, label: clone_bytes(strip_quotes(lbl)), kind });
+                }
+            } else if let Some(cp) = find_byte(line, b':') {
+                let cname = trim_bytes(slice_safe(line, 0, cp));
+                let member = trim_bytes(slice_safe(line, cp.saturating_add(1), line.len()));
+                if cname.len() > 0 && member.len() > 0 {
+                    let idx = find_or_add_card(&mut d, cname);
+                    if idx < d.cards.len() && d.cards[idx].rows.len() < 32 {
+                        d.cards[idx].rows.push(clone_bytes(member));
+                    }
+                }
+            }
+        }
+    }
+    d
+}
+
+#[partial]
+pub fn render_card_diagram_svg(d: &mut CardDiagram, pal: &Palette) -> Vec<u8> {
+    let nc = d.cards.len();
+    let mut out: Vec<u8> = Vec::new();
+    if nc == 0 {
+        emit_svg_header(&mut out, 320, 120, pal);
+        emit_svg_footer(&mut out);
+        return out;
+    }
+
+    // Measure cards
+    let mut i: usize = 0;
+    while i < nc {
+        if i < d.cards.len() {
+            let (nw, _) = measure_multiline_text(d.cards[i].name.as_slice());
+            let mut max_w = nw.saturating_add(44);
+            if max_w < 170 { max_w = 170; }
+            let mut ri: usize = 0;
+            while ri < d.cards[i].rows.len() {
+                let (rw, _) = measure_multiline_text(d.cards[i].rows[ri].as_slice());
+                let cand = rw.saturating_add(36);
+                if cand > max_w { max_w = cand; }
+                ri = ri + 1;
+            }
+            let rows_u32 = if d.cards[i].rows.len() < 1000000 { d.cards[i].rows.len() as u32 } else { 1000000 };
+            let h = 40u32.saturating_add(rows_u32.saturating_mul(22)).saturating_add(14);
+            d.cards[i].w = max_w;
+            d.cards[i].h = h;
+        }
+        i = i + 1;
+    }
+
+    // Clean 2-column or 3-column grid layout with generous spacing for relations
+    let cols: usize = if nc <= 2 { nc } else if nc <= 6 { 2 } else { 3 };
+    let margin: u32 = 48;
+    let gap_x: u32 = 120;
+    let gap_y: u32 = 76;
+
+    let mut cur_y: u32 = margin;
+    let mut max_x: u32 = 0;
+    let mut idx: usize = 0;
+    while idx < nc {
+        let mut cur_x: u32 = margin;
+        let mut row_h: u32 = 0;
+        let mut c: usize = 0;
+        while c < cols && idx + c < nc {
+            let ci = idx + c;
+            if ci < d.cards.len() {
+                d.cards[ci].x = cur_x;
+                d.cards[ci].y = cur_y;
+                cur_x = cur_x.saturating_add(d.cards[ci].w).saturating_add(gap_x);
+                if d.cards[ci].h > row_h {
+                    row_h = d.cards[ci].h;
+                }
+            }
+            c = c + 1;
+        }
+        let row_end = cur_x.saturating_sub(gap_x).saturating_add(margin);
+        if row_end > max_x { max_x = row_end; }
+        cur_y = cur_y.saturating_add(row_h).saturating_add(gap_y);
+        idx = idx + cols;
+    }
+
+    let raw_h = cur_y.saturating_sub(gap_y).saturating_add(margin);
+    let (cw, _) = clamp_canvas_dim(max_x);
+    let (ch, _) = clamp_canvas_dim(raw_h);
+    emit_svg_header(&mut out, cw, ch, pal);
+
+    // 1. Relationship curves
+    let mut ri: usize = 0;
+    while ri < d.rels.len() {
+        let r = &d.rels[ri];
+        if r.from < nc && r.to < nc && r.from < d.cards.len() && r.to < d.cards.len() {
+            let u = &d.cards[r.from];
+            let v = &d.cards[r.to];
+            let ucx = u.x.saturating_add(u.w / 2);
+            let ucy = u.y.saturating_add(u.h / 2);
+            let vcx = v.x.saturating_add(v.w / 2);
+            let vcy = v.y.saturating_add(v.h / 2);
+            let (x1, y1, x2, y2) = if u.y == v.y {
+                if ucx <= vcx {
+                    (u.x.saturating_add(u.w), ucy, v.x, vcy)
+                } else {
+                    (u.x, ucy, v.x.saturating_add(v.w), vcy)
+                }
+            } else if ucy <= vcy {
+                (ucx, u.y.saturating_add(u.h), vcx, v.y)
+            } else {
+                (ucx, u.y, vcx, v.y.saturating_add(v.h))
+            };
+            let mx = if x1 < 999999 && x2 < 999999 { bezier_midpoint_x(x1, x2) } else { x1 };
+            let my = if y1 < 999999 && y2 < 999999 { bezier_midpoint_x(y1, y2) } else { y1 };
+            push_bytes(&mut out, b"<path d=\"M ");
+            push_u32(&mut out, x1);
+            push_bytes(&mut out, b" ");
+            push_u32(&mut out, y1);
+            push_bytes(&mut out, b" C ");
+            push_u32(&mut out, mx);
+            push_bytes(&mut out, b" ");
+            push_u32(&mut out, y1);
+            push_bytes(&mut out, b" ");
+            push_u32(&mut out, mx);
+            push_bytes(&mut out, b" ");
+            push_u32(&mut out, y2);
+            push_bytes(&mut out, b" ");
+            push_u32(&mut out, x2);
+            push_bytes(&mut out, b" ");
+            push_u32(&mut out, y2);
+            push_bytes(&mut out, b"\" fill=\"none\" stroke=\"");
+            push_bytes(&mut out, pal.edge_stroke);
+            push_bytes(&mut out, b"\" stroke-width=\"1.7\"");
+            if r.kind == 4 {
+                push_bytes(&mut out, b" stroke-dasharray=\"5 4\"");
+            }
+            if r.kind == 1 {
+                push_bytes(&mut out, b" marker-start=\"url(#inherit)\"");
+            } else if r.kind == 2 {
+                push_bytes(&mut out, b" marker-start=\"url(#comp)\"");
+            } else if r.kind == 3 {
+                push_bytes(&mut out, b" marker-start=\"url(#aggr)\"");
+            } else {
+                push_bytes(&mut out, b" marker-end=\"url(#arrow)\"");
+            }
+            push_bytes(&mut out, b"/>\n");
+            if r.label.len() > 0 {
+                let (tw, _) = measure_multiline_text(r.label.as_slice());
+                let pw = tw.saturating_add(16);
+                push_bytes(&mut out, b"<rect x=\"");
+                push_u32(&mut out, mx.saturating_sub(pw / 2));
+                push_bytes(&mut out, b"\" y=\"");
+                push_u32(&mut out, my.saturating_sub(11));
+                push_bytes(&mut out, b"\" width=\"");
+                push_u32(&mut out, pw);
+                push_bytes(&mut out, b"\" height=\"22\" rx=\"11\" fill=\"");
+                push_bytes(&mut out, pal.edge_label_bg);
+                push_bytes(&mut out, b"\" stroke=\"");
+                push_bytes(&mut out, pal.edge_label_border);
+                push_bytes(&mut out, b"\" stroke-width=\"1\"/>\n");
+                push_bytes(&mut out, b"<text x=\"");
+                push_u32(&mut out, mx);
+                push_bytes(&mut out, b"\" y=\"");
+                push_u32(&mut out, my);
+                push_bytes(&mut out, b"\" text-anchor=\"middle\" dominant-baseline=\"central\" fill=\"");
+                push_bytes(&mut out, pal.muted_text);
+                push_bytes(&mut out, b"\" font-size=\"11\" font-weight=\"600\">");
+                push_xml_escaped(&mut out, r.label.as_slice());
+                push_bytes(&mut out, b"</text>\n");
+            }
+        }
+        ri = ri + 1;
+    }
+
+    // 2. Entity / Class cards
+    let mut ci: usize = 0;
+    while ci < nc {
+        if ci < d.cards.len() {
+            let card = &d.cards[ci];
+            let accent = if d.is_er { pal.accent_stroke } else { pal.node_stroke };
+            push_bytes(&mut out, b"<rect x=\"");
+            push_u32(&mut out, card.x);
+            push_bytes(&mut out, b"\" y=\"");
+            push_u32(&mut out, card.y);
+            push_bytes(&mut out, b"\" width=\"");
+            push_u32(&mut out, card.w);
+            push_bytes(&mut out, b"\" height=\"");
+            push_u32(&mut out, card.h);
+            push_bytes(&mut out, b"\" rx=\"8\" fill=\"url(#nodeGrad)\" stroke=\"");
+            push_bytes(&mut out, accent);
+            push_bytes(&mut out, b"\" stroke-width=\"1.8\" filter=\"url(#cardShadow)\"/>\n");
+
+            push_bytes(&mut out, b"<rect x=\"");
+            push_u32(&mut out, card.x);
+            push_bytes(&mut out, b"\" y=\"");
+            push_u32(&mut out, card.y);
+            push_bytes(&mut out, b"\" width=\"");
+            push_u32(&mut out, card.w);
+            push_bytes(&mut out, b"\" height=\"34\" rx=\"8\" fill=\"");
+            push_bytes(&mut out, pal.header_bg);
+            push_bytes(&mut out, b"\"/>\n");
+
+            push_bytes(&mut out, b"<text x=\"");
+            push_u32(&mut out, card.x.saturating_add(card.w / 2));
+            push_bytes(&mut out, b"\" y=\"");
+            push_u32(&mut out, card.y.saturating_add(17));
+            push_bytes(&mut out, b"\" text-anchor=\"middle\" dominant-baseline=\"central\" fill=\"");
+            push_bytes(&mut out, pal.text);
+            push_bytes(&mut out, b"\" font-size=\"13\" font-weight=\"700\">");
+            push_xml_escaped(&mut out, card.name.as_slice());
+            push_bytes(&mut out, b"</text>\n");
+
+            let mut ry = card.y.saturating_add(52);
+            let mut rj: usize = 0;
+            while rj < card.rows.len() {
+                push_bytes(&mut out, b"<text x=\"");
+                push_u32(&mut out, card.x.saturating_add(14));
+                push_bytes(&mut out, b"\" y=\"");
+                push_u32(&mut out, ry);
+                push_bytes(&mut out, b"\" fill=\"");
+                push_bytes(&mut out, pal.muted_text);
+                push_bytes(&mut out, b"\" font-size=\"12\" font-family=\"ui-monospace,SFMono-Regular,Menlo,monospace\">");
+                push_xml_escaped(&mut out, card.rows[rj].as_slice());
+                push_bytes(&mut out, b"</text>\n");
+                ry = ry.saturating_add(22);
+                rj = rj + 1;
+            }
+        }
+        ci = ci + 1;
+    }
+
+    emit_svg_footer(&mut out);
+    out
+}

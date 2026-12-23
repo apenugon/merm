@@ -1,0 +1,10 @@
+[seed]
+name = "merm_core"
+version = "0.1.0"
+edition = "2026"
+description = "Formally verified core for merm (zero-browser Mermaid-to-SVG engine): XSS-free XML escaping, proportional text metrics, cycle-safe Sugiyama layout invariants, sequence lifelines, and canvas bounds."
+license = "Apache-2.0"
+repository = "https://github.com/apenugon/merm"
+keywords = ["mermaid", "svg", "diagram", "layout", "verified", "graphics"]
+
+[dependencies]

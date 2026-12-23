@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 782 900" width="782" height="900" style="font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+<defs>
+  <linearGradient id="nodeGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#182440"/><stop offset="100%" stop-color="#131c31"/></linearGradient>
+  <filter id="cardShadow" x="-8%" y="-8%" width="116%" height="124%"><feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#000000" flood-opacity="0.35"/></filter>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#64748b"/></marker>
+  <marker id="arrowAccent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#34d399"/></marker>
+  <marker id="inherit" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M 1 1.5 L 11 6 L 1 10.5 z" fill="#0b1120" stroke="#64748b" stroke-width="1.5"/></marker>
+  <marker id="comp" viewBox="0 0 12 12" refX="1" refY="6" markerWidth="9" markerHeight="9" orient="auto"><path d="M 1 6 L 6 2 L 11 6 L 6 10 z" fill="#64748b"/></marker>
+  <marker id="aggr" viewBox="0 0 12 12" refX="1" refY="6" markerWidth="9" markerHeight="9" orient="auto"><path d="M 1 6 L 6 2 L 11 6 L 6 10 z" fill="#0b1120" stroke="#64748b" stroke-width="1.5"/></marker>
+</defs>
+<rect width="100%" height="100%" rx="12" fill="#0b1120"/>
+<line x1="112" y1="76" x2="112" y2="824" stroke="#334155" stroke-width="1.5" stroke-dasharray="5 5"/>
+<line x1="298" y1="76" x2="298" y2="824" stroke="#334155" stroke-width="1.5" stroke-dasharray="5 5"/>
+<line x1="484" y1="76" x2="484" y2="824" stroke="#334155" stroke-width="1.5" stroke-dasharray="5 5"/>
+<line x1="670" y1="76" x2="670" y2="824" stroke="#334155" stroke-width="1.5" stroke-dasharray="5 5"/>
+<rect x="30" y="242" width="722" height="468" rx="8" fill="#111a2e" fill-opacity="0.55" stroke="#475569" stroke-width="1.4"/>
+<rect x="30" y="242" width="54" height="22" rx="6" fill="#1e293b"/>
+<text x="57" y="253" text-anchor="middle" dominant-baseline="central" fill="#38bdf8" font-size="11" font-weight="700">alt</text>
+<text x="94" y="257" fill="#94a3b8" font-size="11" font-weight="600">[Token Cached (Redis hit)]</text>
+<line x1="112" y1="122" x2="298" y2="122" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow)"/>
+<text x="205" y="110" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="12" font-weight="500">POST /api/v1/auth/login</text>
+<rect x="72" y="152" width="266" height="32" rx="6" fill="#2b2310" stroke="#f59e0b" stroke-width="1.4"/>
+<text x="205" y="168" text-anchor="middle" dominant-baseline="central" fill="#fde68a" font-size="12" font-weight="500">User submits credentials</text>
+<line x1="298" y1="216" x2="484" y2="216" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow)"/>
+<text x="391" y="204" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="12" font-weight="500">POST /auth/verify</text>
+<path d="M 484 284 L 528 284 L 528 310 L 488 310" fill="none" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow)"/>
+<text x="536" y="301" fill="#f1f5f9" font-size="12" font-weight="500">Check cache key: jwt:{user_id}</text>
+<line x1="484" y1="350" x2="298" y2="350" stroke="#34d399" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arrowAccent)"/>
+<text x="391" y="338" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="12" font-weight="500">200 OK (cached JWT)</text>
+<rect x="406" y="380" width="157" height="32" rx="6" fill="#2b2310" stroke="#f59e0b" stroke-width="1.4"/>
+<text x="484" y="396" text-anchor="middle" dominant-baseline="central" fill="#fde68a" font-size="12" font-weight="500">TTL: 300s, cache hit</text>
+<line x1="30" y1="426" x2="752" y2="426" stroke="#475569" stroke-width="1.2" stroke-dasharray="4 4"/>
+<text x="42" y="440" fill="#94a3b8" font-size="11" font-weight="600">[else JWT Verification (cache miss)]</text>
+<path d="M 484 458 L 528 458 L 528 484 L 488 484" fill="none" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow)"/>
+<text x="536" y="475" fill="#f1f5f9" font-size="12" font-weight="500">Validate signature (RS256)</text>
+<line x1="484" y1="524" x2="670" y2="524" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow)"/>
+<text x="577" y="512" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="12" font-weight="500">SELECT * FROM users WHERE id = $1</text>
+<line x1="670" y1="572" x2="484" y2="572" stroke="#34d399" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arrowAccent)"/>
+<text x="577" y="560" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="12" font-weight="500">User row + permissions</text>
+<path d="M 484 610 L 528 610 L 528 636 L 488 636" fill="none" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow)"/>
+<text x="536" y="627" fill="#f1f5f9" font-size="12" font-weight="500">Issue fresh JWT</text>
+<line x1="484" y1="676" x2="298" y2="676" stroke="#34d399" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arrowAccent)"/>
+<text x="391" y="664" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="12" font-weight="500">200 OK (new JWT)</text>
+<line x1="298" y1="740" x2="112" y2="740" stroke="#34d399" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arrowAccent)"/>
+<text x="205" y="728" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="12" font-weight="500">200 OK + Set-Cookie: session=...</text>
+<rect x="61" y="770" width="289" height="32" rx="6" fill="#2b2310" stroke="#f59e0b" stroke-width="1.4"/>
+<text x="205" y="786" text-anchor="middle" dominant-baseline="central" fill="#fde68a" font-size="12" font-weight="500">Session established, redirect to dashboard</text>
+<rect x="44" y="34" width="136" height="42" rx="8" fill="url(#nodeGrad)" stroke="#34d399" stroke-width="1.8" filter="url(#cardShadow)"/>
+<text x="112" y="55" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600">Client</text>
+<rect x="44" y="824" width="136" height="42" rx="8" fill="url(#nodeGrad)" stroke="#34d399" stroke-width="1.8" filter="url(#cardShadow)"/>
+<text x="112" y="845" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600">Client</text>
+<rect x="230" y="34" width="136" height="42" rx="8" fill="url(#nodeGrad)" stroke="#38bdf8" stroke-width="1.8" filter="url(#cardShadow)"/>
+<text x="298" y="55" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600">Edge</text>
+<rect x="230" y="824" width="136" height="42" rx="8" fill="url(#nodeGrad)" stroke="#38bdf8" stroke-width="1.8" filter="url(#cardShadow)"/>
+<text x="298" y="845" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600">Edge</text>
+<rect x="416" y="34" width="136" height="42" rx="8" fill="url(#nodeGrad)" stroke="#38bdf8" stroke-width="1.8" filter="url(#cardShadow)"/>
+<text x="484" y="55" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600">Auth</text>
+<rect x="416" y="824" width="136" height="42" rx="8" fill="url(#nodeGrad)" stroke="#38bdf8" stroke-width="1.8" filter="url(#cardShadow)"/>
+<text x="484" y="845" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600">Auth</text>
+<rect x="602" y="34" width="136" height="42" rx="8" fill="url(#nodeGrad)" stroke="#38bdf8" stroke-width="1.8" filter="url(#cardShadow)"/>
+<text x="670" y="55" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600">DB</text>
+<rect x="602" y="824" width="136" height="42" rx="8" fill="url(#nodeGrad)" stroke="#38bdf8" stroke-width="1.8" filter="url(#cardShadow)"/>
+<text x="670" y="845" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600">DB</text>
+</svg>

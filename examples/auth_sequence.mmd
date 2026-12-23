@@ -1,0 +1,31 @@
+sequenceDiagram
+    actor Client
+    participant Edge
+    participant Auth
+    participant DB
+
+    Client->>+Edge: POST /api/v1/auth/login
+    Note over Client,Edge: User submits credentials
+    
+    Edge->>Auth: POST /auth/verify
+    activate Auth
+    
+    alt Token Cached (Redis hit)
+        Auth->>Auth: Check cache key: jwt:{user_id}
+        Auth-->>Edge: 200 OK (cached JWT)
+        Note over Auth: TTL: 300s, cache hit
+    else JWT Verification (cache miss)
+        Auth->>Auth: Validate signature (RS256)
+        Auth->>DB: SELECT * FROM users WHERE id = $1
+        activate DB
+        DB-->>Auth: User row + permissions
+        deactivate DB
+        
+        Auth->>Auth: Issue fresh JWT
+        Auth-->>Edge: 200 OK (new JWT)
+    end
+    
+    deactivate Auth
+    
+    Edge-->>Client: 200 OK + Set-Cookie: session=...
+    Note over Client,Edge: Session established, redirect to dashboard

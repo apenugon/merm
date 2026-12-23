@@ -1,0 +1,38 @@
+flowchart TD
+    n1["<script>alert(1)</script> &quot; onload=&quot;evil() &lt;special&gt; &amp; more"]
+    n2{Test<br/>&lt;script&gt;alert(1)&lt;/script&gt;<br/>&quot; onload=&quot;evil()<br/>Data &lt;&gt; &amp;}
+    n3(["Rounded<br/>&lt;script&gt;alert(1)&lt;/script&gt;<br/>&quot; onload=&quot;evil()<br/>Tags &amp; chars"])
+    n4[("Cylinder<br/>&lt;script&gt;alert(1)&lt;/script&gt;<br/>&quot; onload=&quot;evil()<br/>Complex &lt;&gt; &amp;")]
+    n5[["Subroutine<br/>&lt;script&gt;alert(1)&lt;/script&gt;<br/>&quot; onload=&quot;evil()<br/>Nested &lt;&gt; &amp;"]]
+    n6["Input &amp; Process<br/>&lt;script&gt;alert(1)&lt;/script&gt;<br/>&quot; onload=&quot;evil()<br/>Flow &lt;&gt; &amp;"]
+    n7{"Decision<br/>&lt;script&gt;alert(1)&lt;/script&gt;<br/>&quot; onload=&quot;evil()<br/>Logic &lt;&gt; &amp;"}
+    n8(["Output<br/>&lt;script&gt;alert(1)&lt;/script&gt;<br/>&quot; onload=&quot;evil()<br/>Result &lt;&gt; &amp;"])
+    n9[("Database<br/>&lt;script&gt;alert(1)&lt;/script&gt;<br/>&quot; onload=&quot;evil()<br/>Store &lt;&gt; &amp;")]
+    n10[["Function<br/>&lt;script&gt;alert(1)&lt;/script&gt;<br/>&quot; onload=&quot;evil()<br/>Call &lt;&gt; &amp;"]]
+    n11["Start<br/>&lt;script&gt;alert(1)&lt;/script&gt;<br/>&quot; onload=&quot;evil()<br/>Begin &lt;&gt; &amp;"]
+    n12{"Check<br/>&lt;script&gt;alert(1)&lt;/script&gt;<br/>&quot; onload=&quot;evil()<br/>Valid &lt;&gt; &amp;"}
+    n13(["End<br/>&lt;script&gt;alert(1)&lt;/script&gt;<br/>&quot; onload=&quot;evil()<br/>Finish &lt;&gt; &amp;"])
+    n14[("Cache<br/>&lt;script&gt;alert(1)&lt;/script&gt;<br/>&quot; onload=&quot;evil()<br/>Memoize &lt;&gt; &amp;")]
+    n15[["Transform<br/>&lt;script&gt;alert(1)&lt;/script&gt;<br/>&quot; onload=&quot;evil()<br/>Convert &lt;&gt; &amp;"]]
+    n16["Error<br/>&lt;script&gt;alert(1)&lt;/script&gt;<br/>&quot; onload=&quot;evil()<br/>Fail &lt;&gt; &amp;"]
+    n17{"Valid?<br/>&lt;script&gt;alert(1)&lt;/script&gt;<br/>&quot; onload=&quot;evil()<br/>Condition &lt;&gt; &amp;"}
+
+    n1 -->|"data &lt;script&gt;alert(1)&lt;/script&gt;<br/>&quot; onload=&quot;evil() &amp;"| n2
+    n2 -->|"flow &lt;&gt; &amp;"| n3
+    n3 -->|"path &lt;&gt; &amp;"| n4
+    n4 -->|"store &lt;&gt; &amp;"| n5
+    n5 -->|"call &lt;&gt; &amp;"| n6
+    n6 -->|"process &lt;&gt; &amp;"| n7
+    n7 -->|"branch &lt;&gt; &amp;"| n8
+    n7 -->|"branch &lt;&gt; &amp;"| n9
+    n8 -->|"output &lt;&gt; &amp;"| n10
+    n9 -->|"query &lt;&gt; &amp;"| n10
+    n10 -->|"transform &lt;&gt; &amp;"| n11
+    n11 -->|"start &lt;&gt; &amp;"| n12
+    n12 -->|"validate &lt;&gt; &amp;"| n13
+    n12 -->|"cache &lt;&gt; &amp;"| n14
+    n13 -->|"complete &lt;&gt; &amp;"| n15
+    n14 -->|"memo &lt;&gt; &amp;"| n15
+    n15 -->|"convert &lt;&gt; &amp;"| n16
+    n16 -->|"handle &lt;&gt; &amp;"| n17
+    n17 -->|"decide &lt;&gt; &amp;"| n1

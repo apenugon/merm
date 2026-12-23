@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 595 964" width="595" height="964" style="font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+<defs>
+  <linearGradient id="nodeGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#182440"/><stop offset="100%" stop-color="#131c31"/></linearGradient>
+  <filter id="cardShadow" x="-8%" y="-8%" width="116%" height="124%"><feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#000000" flood-opacity="0.35"/></filter>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#64748b"/></marker>
+  <marker id="arrowAccent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#34d399"/></marker>
+  <marker id="inherit" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M 1 1.5 L 11 6 L 1 10.5 z" fill="#0b1120" stroke="#64748b" stroke-width="1.5"/></marker>
+  <marker id="comp" viewBox="0 0 12 12" refX="1" refY="6" markerWidth="9" markerHeight="9" orient="auto"><path d="M 1 6 L 6 2 L 11 6 L 6 10 z" fill="#64748b"/></marker>
+  <marker id="aggr" viewBox="0 0 12 12" refX="1" refY="6" markerWidth="9" markerHeight="9" orient="auto"><path d="M 1 6 L 6 2 L 11 6 L 6 10 z" fill="#0b1120" stroke="#64748b" stroke-width="1.5"/></marker>
+</defs>
+<rect width="100%" height="100%" rx="12" fill="#0b1120"/>
+<path d="M 297 84 C 297 132 297 132 297 180" fill="none" stroke="#64748b" stroke-width="1.7" marker-end="url(#arrow)"/>
+<rect x="249" y="121" width="97" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="297" y="132" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">order created</text>
+<path d="M 297 224 C 297 272 297 272 297 320" fill="none" stroke="#64748b" stroke-width="1.7" marker-end="url(#arrow)"/>
+<rect x="221" y="261" width="152" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="297" y="272" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">payment auth success</text>
+<path d="M 297 224 C 297 342 104 342 104 460" fill="none" stroke="#64748b" stroke-width="1.7" marker-end="url(#arrow)"/>
+<rect x="152" y="331" width="97" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="200" y="342" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">auth declined</text>
+<path d="M 297 224 C 297 342 297 342 297 460" fill="none" stroke="#64748b" stroke-width="1.7" marker-end="url(#arrow)"/>
+<rect x="251" y="331" width="93" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="297" y="342" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">user cancels</text>
+<path d="M 297 364 C 297 412 491 412 491 460" fill="none" stroke="#64748b" stroke-width="1.7" marker-end="url(#arrow)"/>
+<rect x="345" y="401" width="99" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="394" y="412" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">capture funds</text>
+<path d="M 297 364 C 297 412 104 412 104 460" fill="none" stroke="#64748b" stroke-width="1.7" marker-end="url(#arrow)"/>
+<rect x="128" y="401" width="144" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="200" y="412" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">authorization expired</text>
+<path d="M 297 364 C 297 412 297 412 297 460" fill="none" stroke="#64748b" stroke-width="1.7" marker-end="url(#arrow)"/>
+<rect x="251" y="401" width="93" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="297" y="412" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">user cancels</text>
+<path d="M 491 504 C 491 552 297 552 297 600" fill="none" stroke="#64748b" stroke-width="1.7" marker-end="url(#arrow)"/>
+<rect x="346" y="541" width="96" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="394" y="552" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">batch settled</text>
+<path d="M 491 504 C 491 622 297 622 297 740" fill="none" stroke="#64748b" stroke-width="1.7" marker-end="url(#arrow)"/>
+<rect x="335" y="611" width="118" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="394" y="622" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">refund requested</text>
+<path d="M 297 644 C 297 692 297 692 297 740" fill="none" stroke="#64748b" stroke-width="1.7" marker-end="url(#arrow)"/>
+<rect x="218" y="681" width="158" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="297" y="692" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">refund after settlement</text>
+<path d="M 297 644 C 297 762 297 762 297 880" fill="none" stroke="#64748b" stroke-width="1.7" marker-end="url(#arrow)"/>
+<rect x="244" y="751" width="107" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="297" y="762" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">order complete</text>
+<path d="M 297 784 C 297 832 297 832 297 880" fill="none" stroke="#64748b" stroke-width="1.7" marker-end="url(#arrow)"/>
+<rect x="237" y="821" width="120" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="297" y="832" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">refund processed</text>
+<path d="M 104 504 C 104 692 297 692 297 880" fill="none" stroke="#64748b" stroke-width="1.7" marker-end="url(#arrow)"/>
+<rect x="145" y="681" width="110" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="200" y="692" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">terminal failure</text>
+<path d="M 297 504 C 297 692 297 692 297 880" fill="none" stroke="#64748b" stroke-width="1.7" marker-end="url(#arrow)"/>
+<rect x="243" y="681" width="109" height="22" rx="11" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+<text x="297" y="692" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="11" font-weight="500">order cancelled</text>
+<circle cx="297" cy="70" r="11" fill="#34d399" filter="url(#cardShadow)"/>
+<rect x="249" y="180" width="96" height="44" rx="14" fill="url(#nodeGrad)" stroke="#38bdf8" stroke-width="1.8" filter="url(#cardShadow)"/>
+<text x="297" y="202" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600">Pending</text>
+<rect x="245" y="320" width="105" height="44" rx="14" fill="url(#nodeGrad)" stroke="#38bdf8" stroke-width="1.8" filter="url(#cardShadow)"/>
+<text x="297" y="342" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600">Authorized</text>
+<rect x="56" y="460" width="96" height="44" rx="14" fill="url(#nodeGrad)" stroke="#38bdf8" stroke-width="1.8" filter="url(#cardShadow)"/>
+<text x="104" y="482" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600">Failed</text>
+<rect x="248" y="460" width="99" height="44" rx="14" fill="url(#nodeGrad)" stroke="#38bdf8" stroke-width="1.8" filter="url(#cardShadow)"/>
+<text x="297" y="482" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600">Cancelled</text>
+<rect x="443" y="460" width="96" height="44" rx="14" fill="url(#nodeGrad)" stroke="#38bdf8" stroke-width="1.8" filter="url(#cardShadow)"/>
+<text x="491" y="482" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600">Captured</text>
+<rect x="249" y="600" width="96" height="44" rx="14" fill="url(#nodeGrad)" stroke="#38bdf8" stroke-width="1.8" filter="url(#cardShadow)"/>
+<text x="297" y="622" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600">Settled</text>
+<rect x="249" y="740" width="96" height="44" rx="14" fill="url(#nodeGrad)" stroke="#38bdf8" stroke-width="1.8" filter="url(#cardShadow)"/>
+<text x="297" y="762" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="13" font-weight="600">Refunded</text>
+<circle cx="297" cy="894" r="13" fill="none" stroke="#38bdf8" stroke-width="2.5"/>
+<circle cx="297" cy="894" r="7" fill="#38bdf8"/>
+</svg>

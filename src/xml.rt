@@ -1,0 +1,405 @@
+// Copyright 2026 apenugon / maraca contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Fast zero-allocation-style byte-buffer helpers, proved XSS-free XML escaping,
+//! and proportional text measurement powered by `merm_core`.
+
+use std::vec::Vec;
+use merm_core::{glyph_width_px, is_xml_safe_byte};
+
+#[partial]
+pub fn push_bytes(out: &mut Vec<u8>, s: &[u8]) {
+    let mut i: usize = 0;
+    while i < s.len() {
+        out.push(s[i]);
+        i = i + 1;
+    }
+}
+
+#[partial]
+pub fn push_u32(out: &mut Vec<u8>, mut n: u32) {
+    if n == 0 {
+        out.push(b'0');
+        return;
+    }
+    let mut buf: [u8; 10] = [0; 10];
+    let mut len: usize = 0;
+    while n > 0 && len < 10 {
+        let d = (n % 10) as u8;
+        buf[len] = b'0'.saturating_add(d);
+        len = len + 1;
+        n = n / 10;
+    }
+    while len > 0 {
+        len = len - 1;
+        if len < 10 {
+            out.push(buf[len]);
+        }
+    }
+}
+
+#[partial]
+pub fn push_i32(out: &mut Vec<u8>, n: i32) {
+    if n < 0 {
+        out.push(b'-');
+        if n == i32::MIN {
+            push_bytes(out, b"2147483648");
+        } else {
+            push_u32(out, (-n) as u32);
+        }
+    } else {
+        push_u32(out, n as u32);
+    }
+}
+
+/// Emit `s` with XSS-safe XML 1.0 escaping, gated by `merm_core::is_xml_safe_byte`.
+/// Guarantees that no unescaped `<`, `>`, `&`, `"`, `'` or invalid control byte
+/// ever enters emitted SVG text or attributes.
+#[partial]
+pub fn push_xml_escaped(out: &mut Vec<u8>, s: &[u8]) {
+    let mut i: usize = 0;
+    while i < s.len() {
+        let b = s[i];
+        let bu = b as u32;
+        if is_xml_safe_byte(bu) {
+            out.push(b);
+        } else if b == b'&' {
+            push_bytes(out, b"&amp;");
+        } else if b == b'<' {
+            push_bytes(out, b"&lt;");
+        } else if b == b'>' {
+            push_bytes(out, b"&gt;");
+        } else if b == b'"' {
+            push_bytes(out, b"&quot;");
+        } else if b == b'\'' {
+            push_bytes(out, b"&#x27;");
+        }
+        // Invalid XML 1.0 control bytes (< 32 other than \t, \n, \r) are dropped.
+        i = i + 1;
+    }
+}
+
+/// Trim leading and trailing ASCII whitespace.
+#[partial]
+pub fn trim_bytes<'a>(s: &'a [u8]) -> &'a [u8] {
+    let mut start: usize = 0;
+    let mut end: usize = s.len();
+    while start < end && is_space(s[start]) {
+        start = start + 1;
+    }
+    while end > start && end <= s.len() && is_space(s[end - 1]) {
+        end = end - 1;
+    }
+    slice_safe(s, start, end)
+}
+
+#[total]
+pub fn is_space(b: u8) -> bool {
+    b == b' ' || b == b'\t' || b == b'\r' || b == b'\n'
+}
+
+#[total]
+pub fn to_lower_ascii(b: u8) -> u8 {
+    if b >= b'A' && b <= b'Z' {
+        b + 32
+    } else {
+        b
+    }
+}
+
+#[partial]
+pub fn eq_bytes(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i = i + 1;
+    }
+    true
+}
+
+#[partial]
+pub fn eq_ignore_ascii_case(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < a.len() {
+        if to_lower_ascii(a[i]) != to_lower_ascii(b[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    true
+}
+
+#[partial]
+pub fn starts_with(s: &[u8], prefix: &[u8]) -> bool {
+    if s.len() < prefix.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < prefix.len() {
+        if s[i] != prefix[i] {
+            return false;
+        }
+        i = i + 1;
+    }
+    true
+}
+
+#[partial]
+pub fn starts_with_ci(s: &[u8], prefix: &[u8]) -> bool {
+    if s.len() < prefix.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < prefix.len() {
+        if to_lower_ascii(s[i]) != to_lower_ascii(prefix[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    true
+}
+
+#[partial]
+pub fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.len() == 0 {
+        return Some(0);
+    }
+    if hay.len() < needle.len() {
+        return None;
+    }
+    let limit = hay.len() - needle.len();
+    let mut i: usize = 0;
+    while i <= limit {
+        let mut j: usize = 0;
+        let mut matched = true;
+        while j < needle.len() {
+            if hay[i + j] != needle[j] {
+                matched = false;
+                break;
+            }
+            j = j + 1;
+        }
+        if matched {
+            return Some(i);
+        }
+        i = i + 1;
+    }
+    None
+}
+
+#[partial]
+pub fn find_byte(hay: &[u8], target: u8) -> Option<usize> {
+    let mut i: usize = 0;
+    while i < hay.len() {
+        if hay[i] == target {
+            return Some(i);
+        }
+        i = i + 1;
+    }
+    None
+}
+
+/// Measure text width in pixels (max line width across `<br/>` / `<br>` / `\n` splits)
+/// and return `(max_width_px, line_count)` clamped to safe bounds for `merm_core`.
+#[partial]
+pub fn measure_multiline_text(s: &[u8]) -> (u32, u32) {
+    let mut max_w: u32 = 0;
+    let mut cur_w: u32 = 0;
+    let mut lines: u32 = 1;
+    let mut i: usize = 0;
+    while i < s.len() {
+        if s[i] == b'\n' {
+            if cur_w > max_w {
+                max_w = cur_w;
+            }
+            cur_w = 0;
+            if lines < 64 {
+                lines = lines + 1;
+            }
+            i = i + 1;
+        } else if i + 1 < s.len() && s[i] == b'\\' && s[i + 1] == b'n' {
+            if cur_w > max_w {
+                max_w = cur_w;
+            }
+            cur_w = 0;
+            if lines < 64 {
+                lines = lines + 1;
+            }
+            i = i + 2;
+        } else if i + 3 < s.len() && s[i] == b'<'
+            && to_lower_ascii(s[i + 1]) == b'b'
+            && to_lower_ascii(s[i + 2]) == b'r'
+        {
+            let mut end = i + 3;
+            while end < s.len() && s[end] != b'>' && end < i + 8 {
+                end = end + 1;
+            }
+            if end < s.len() && s[end] == b'>' {
+                if cur_w > max_w {
+                    max_w = cur_w;
+                }
+                cur_w = 0;
+                if lines < 64 {
+                    lines = lines + 1;
+                }
+                i = end + 1;
+            } else {
+                let gw = glyph_width_px(s[i] as u32);
+                if cur_w < 8000 {
+                    cur_w = cur_w + gw;
+                }
+                i = i + 1;
+            }
+        } else {
+            let gw = glyph_width_px(s[i] as u32);
+            if cur_w < 8000 {
+                cur_w = cur_w + gw;
+            }
+            i = i + 1;
+        }
+    }
+    if cur_w > max_w {
+        max_w = cur_w;
+    }
+    (max_w, lines)
+}
+
+/// Emit centered multi-line `<text>` with `<tspan>` lines split on `\n`, `\\n`, or `<br/>`.
+#[partial]
+pub fn emit_multiline_svg_text(
+    out: &mut Vec<u8>,
+    cx: u32,
+    cy: u32,
+    label: &[u8],
+    fill: &[u8],
+    font_size: u32,
+    bold: bool,
+) {
+    let mut parts: Vec<(usize, usize)> = Vec::new();
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    while i < label.len() {
+        if label[i] == b'\n' {
+            parts.push((start, i));
+            i = i + 1;
+            start = i;
+        } else if i + 1 < label.len() && label[i] == b'\\' && label[i + 1] == b'n' {
+            parts.push((start, i));
+            i = i + 2;
+            start = i;
+        } else if i + 3 < label.len()
+            && label[i] == b'<'
+            && to_lower_ascii(label[i + 1]) == b'b'
+            && to_lower_ascii(label[i + 2]) == b'r'
+        {
+            let mut end = i + 3;
+            while end < label.len() && label[end] != b'>' && end < i + 8 {
+                end = end + 1;
+            }
+            if end < label.len() && label[end] == b'>' {
+                parts.push((start, i));
+                i = end + 1;
+                start = i;
+            } else {
+                i = i + 1;
+            }
+        } else {
+            i = i + 1;
+        }
+    }
+    if start <= label.len() {
+        parts.push((start, label.len()));
+    }
+    let count: u32 = if parts.len() < 10000 { parts.len() as u32 } else { 10000 };
+    let line_h: u32 = font_size.saturating_add(5);
+    let total_h: u32 = if count > 0 { (count - 1).saturating_mul(line_h) } else { 0 };
+    let first_y: u32 = if cy > total_h / 2 { cy - total_h / 2 } else { font_size };
+
+    push_bytes(out, b"<text x=\"");
+    push_u32(out, cx);
+    push_bytes(out, b"\" y=\"");
+    push_u32(out, first_y);
+    push_bytes(out, b"\" text-anchor=\"middle\" dominant-baseline=\"central\" fill=\"");
+    push_bytes(out, fill);
+    push_bytes(out, b"\" font-size=\"");
+    push_u32(out, font_size);
+    if bold {
+        push_bytes(out, b"\" font-weight=\"600\">");
+    } else {
+        push_bytes(out, b"\" font-weight=\"500\">");
+    }
+
+    if parts.len() <= 1 {
+        push_xml_escaped(out, trim_bytes(label));
+    } else {
+        let mut p: usize = 0;
+        while p < parts.len() {
+            let (s0, s1) = parts[p];
+            push_bytes(out, b"<tspan x=\"");
+            push_u32(out, cx);
+            if p == 0 {
+                push_bytes(out, b"\" dy=\"0\">");
+            } else {
+                push_bytes(out, b"\" dy=\"");
+                push_u32(out, line_h);
+                push_bytes(out, b"\">");
+            }
+            if s0 <= s1 && s1 <= label.len() {
+                push_xml_escaped(out, trim_bytes(slice_safe(label, s0, s1)));
+            }
+            push_bytes(out, b"</tspan>");
+            p = p + 1;
+        }
+    }
+    push_bytes(out, b"</text>\n");
+}
+
+/// Strip matching surrounding quotes (`"..."` or `'...'`).
+#[partial]
+pub fn strip_quotes<'a>(s: &'a [u8]) -> &'a [u8] {
+    let t = trim_bytes(s);
+    if t.len() >= 2 {
+        let first = t[0];
+        let last = t[t.len() - 1];
+        if (first == b'"' && last == b'"') || (first == b'\'' && last == b'\'') {
+            return &t[1..t.len() - 1];
+        }
+    }
+    t
+}
+
+/// Copy byte slice into a new `Vec<u8>`.
+#[partial]
+pub fn clone_bytes(s: &[u8]) -> Vec<u8> {
+    let mut v: Vec<u8> = Vec::new();
+    push_bytes(&mut v, s);
+    v
+}
+
+/// Bounds-checked slice `s[start..end]` returning empty slice if out of range.
+#[total]
+pub fn slice_safe<'a>(s: &'a [u8], start: usize, end: usize) -> &'a [u8] {
+    if start <= end && end <= s.len() {
+        &s[start..end]
+    } else {
+        &[]
+    }
+}
+
+/// Bounds-checked suffix `s[start..]` returning empty slice if out of range.
+#[total]
+pub fn slice_from<'a>(s: &'a [u8], start: usize) -> &'a [u8] {
+    if start <= s.len() {
+        &s[start..s.len()]
+    } else {
+        &[]
+    }
+}

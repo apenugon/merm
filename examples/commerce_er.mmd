@@ -1,0 +1,57 @@
+erDiagram
+    USER {
+        int id PK
+        string email
+        string password_hash
+        datetime created_at
+        datetime updated_at
+        jsonb preferences
+        boolean email_verified
+    }
+    
+    ORDER {
+        int id PK
+        int user_id FK
+        string order_number
+        enum status
+        decimal total_amount
+        string currency
+        datetime created_at
+        datetime settled_at
+        jsonb metadata
+    }
+    
+    LINE_ITEM {
+        int id PK
+        int order_id FK
+        int product_id FK
+        int quantity
+        decimal unit_price
+        decimal line_total
+    }
+    
+    PRODUCT {
+        int id PK
+        string sku UK
+        string name
+        string description
+        decimal price
+        int stock_quantity
+        jsonb tags
+        datetime created_at
+        boolean active
+    }
+
+    USER ||--o{ ORDER : "places"
+    ORDER ||--|{ LINE_ITEM : "contains"
+    PRODUCT ||--o{ LINE_ITEM : "appears in"
+    
+    note right of ORDER
+        Cascade delete from USER
+        on user account deletion
+    end note
+    
+    note right of LINE_ITEM
+        Line items archived
+        on order completion
+    end note

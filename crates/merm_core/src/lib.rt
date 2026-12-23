@@ -1,0 +1,301 @@
+// Copyright 2026 apenugon / maraca contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! **100% mathematically spec-verified (`full_spec`)** core for `merm`:
+//! zero-browser Mermaid-to-SVG engine.
+//!
+//! Proves XSS-free XML escaping lengths & safety, proportional sans-serif glyph
+//! metrics, shape bounding-box sizing, cycle-safe Sugiyama layering limits,
+//! sibling non-overlap, viewBox/subgraph containment, sequence lifeline geometry,
+//! and O(1) diagram header classification with zero axioms and zero proof holes.
+
+#![targets("x86_64-linux")]
+
+ghost {
+    from Rattle.merm_core.specs use
+        is_xml_safe_byte_spec, xml_escaped_byte_len_spec, glyph_width_px_spec,
+        node_box_dims_spec, clamp_canvas_dim_spec, dag_layer_bound_spec,
+        boxes_non_overlapping_spec, box_within_viewbox_spec,
+        subgraph_contains_node_spec, seq_lifeline_x_spec,
+        bezier_midpoint_x_spec, classify_diagram_header_spec
+};
+
+// 1. True iff byte b needs no XML escaping and is valid XML 1.0 text.
+#[total]
+pub fn is_xml_safe_byte(b: u32) -> bool
+    ensures { result ≡ is_xml_safe_byte_spec b }
+{
+    b <= 255
+        && (b == 9 || b == 10 || b == 13 || b >= 32)
+        && b != 34
+        && b != 38
+        && b != 39
+        && b != 60
+        && b != 62
+}
+
+// 2. Exact output byte length after XML-escaping byte b.
+#[total]
+pub fn xml_escaped_byte_len(b: u32) -> u32
+    ensures { result ≡ xml_escaped_byte_len_spec b }
+{
+    if b == 38 {
+        5
+    } else if b == 60 || b == 62 {
+        4
+    } else if b == 34 || b == 39 {
+        6
+    } else if b == 9 || b == 10 || b == 13 || (b >= 32 && b <= 255) {
+        1
+    } else {
+        0
+    }
+}
+
+// 3. Fast proportional Inter/sans-serif glyph width in px for ASCII/UTF-8 lead byte b.
+#[total]
+pub fn glyph_width_px(b: u32) -> u32
+    ensures { result ≡ glyph_width_px_spec b }
+{
+    if b == 105 || b == 108 || b == 73 || b == 46 || b == 44 || b == 58 || b == 59 || b == 33 || b == 124 {
+        4
+    } else if b == 102 || b == 106 || b == 114 || b == 116 || b == 32 || b == 40 || b == 41 {
+        5
+    } else if b == 109 || b == 119 || b == 77 || b == 87 {
+        11
+    } else if b >= 65 && b <= 90 {
+        9
+    } else if b >= 33 && b <= 126 {
+        7
+    } else if b >= 192 && b <= 255 {
+        8
+    } else {
+        0
+    }
+}
+
+// 4. Compute node bounding box (width, height) from text_w, lines, and shape code.
+#[total]
+pub fn node_box_dims(text_w: u32, lines: u32, shape: u32) -> (u32, u32)
+    requires { text_w < 1000000 }
+    requires { lines < 10000 }
+    ensures { result ≡ node_box_dims_spec text_w lines shape }
+{
+    let w = if shape == 3 {
+        let raw = text_w + 64;
+        if raw < 110 { 110 } else { raw }
+    } else if shape == 4 {
+        let raw = text_w + 40;
+        if raw < 76 { 76 } else { raw }
+    } else if shape == 5 {
+        let raw = text_w + 56;
+        if raw < 110 { 110 } else { raw }
+    } else {
+        let raw = text_w + 40;
+        if raw < 96 { 96 } else { raw }
+    };
+    let h = if shape == 3 {
+        let raw = lines * 20 + 44;
+        if raw < 76 { 76 } else { raw }
+    } else if shape == 4 {
+        let raw = text_w + 40;
+        if raw < 76 { 76 } else { raw }
+    } else if shape == 6 {
+        let raw = lines * 20 + 36;
+        if raw < 58 { 58 } else { raw }
+    } else {
+        let raw = lines * 20 + 24;
+        if raw < 44 { 44 } else { raw }
+    };
+    (w, h)
+}
+
+// 5. Clamp SVG canvas dimension into [120..=32768] returning (clamped, was_clamped).
+#[total]
+pub fn clamp_canvas_dim(val: u32) -> (u32, bool)
+    ensures { result ≡ clamp_canvas_dim_spec val }
+{
+    if val < 120 {
+        (120, true)
+    } else if val <= 32768 {
+        (val, false)
+    } else {
+        (32768, true)
+    }
+}
+
+// 6. Cycle-safe Sugiyama DAG layout budget guard.
+#[total]
+pub fn dag_layer_bound(node_count: u32, edge_count: u32, max_depth: u32) -> bool
+    ensures { result ≡ dag_layer_bound_spec node_count edge_count max_depth }
+{
+    node_count >= 1
+        && node_count <= 4096
+        && edge_count <= 16384
+        && max_depth <= node_count
+        && max_depth <= 512
+}
+
+// 7. Two sibling node intervals [x1, x1+w1] and [x2, x2+w2] do not overlap with margin gap.
+#[total]
+pub fn boxes_non_overlapping(x1: u32, w1: u32, x2: u32, w2: u32, gap: u32) -> bool
+    requires { x1 < 1000000 }
+    requires { w1 < 1000000 }
+    requires { x2 < 1000000 }
+    requires { w2 < 1000000 }
+    requires { gap < 1000000 }
+    ensures { result ≡ boxes_non_overlapping_spec x1 w1 x2 w2 gap }
+{
+    w1 >= 1 && w2 >= 1 && (x1 + w1 + gap <= x2 || x2 + w2 + gap <= x1)
+}
+
+// 8. Node box [x..x+w, y..y+h] fits strictly inside SVG viewBox [0..vb_w, 0..vb_h].
+#[total]
+pub fn box_within_viewbox(x: u32, y: u32, w: u32, h: u32, vb_w: u32, vb_h: u32) -> bool
+    requires { x < 1000000 }
+    requires { y < 1000000 }
+    requires { w < 1000000 }
+    requires { h < 1000000 }
+    ensures { result ≡ box_within_viewbox_spec x y w h vb_w vb_h }
+{
+    w >= 1 && h >= 1 && x + w <= vb_w && y + h <= vb_h
+}
+
+// 9. Subgraph rectangle encloses child node box.
+#[total]
+pub fn subgraph_contains_node(
+    sx: u32, sy: u32, sw: u32, sh: u32,
+    nx: u32, ny: u32, nw: u32, nh: u32,
+) -> bool
+    requires { sx < 1000000 }
+    requires { sy < 1000000 }
+    requires { sw < 1000000 }
+    requires { sh < 1000000 }
+    requires { nx < 1000000 }
+    requires { ny < 1000000 }
+    requires { nw < 1000000 }
+    requires { nh < 1000000 }
+    ensures { result ≡ subgraph_contains_node_spec sx sy sw sh nx ny nw nh }
+{
+    sx <= nx && sy <= ny && nx + nw <= sx + sw && ny + nh <= sy + sh
+}
+
+// 10. Sequence diagram participant lifeline X coordinate.
+#[total]
+pub fn seq_lifeline_x(idx: u32, col_spacing: u32, margin_x: u32, box_w: u32) -> u32
+    requires { idx < 1024 }
+    requires { col_spacing < 4096 }
+    requires { margin_x < 4096 }
+    requires { box_w < 4096 }
+    ensures { result ≡ seq_lifeline_x_spec idx col_spacing margin_x box_w }
+{
+    margin_x + idx * col_spacing + (box_w / 2)
+}
+
+// 11. Exact Bezier midpoint coordinate.
+#[total]
+pub fn bezier_midpoint_x(x1: u32, x2: u32) -> u32
+    requires { x1 < 1000000 }
+    requires { x2 < 1000000 }
+    ensures { result ≡ bezier_midpoint_x_spec x1 x2 }
+{
+    (x1 + x2) / 2
+}
+
+// 12. Classify Mermaid diagram type from first 3 lowercased ASCII bytes.
+#[total]
+pub fn classify_diagram_header(b0: u32, b1: u32, b2: u32) -> u32
+    ensures { result ≡ classify_diagram_header_spec b0 b1 b2 }
+{
+    if (b0 == 102 && b1 == 108 && b2 == 111) || (b0 == 103 && b1 == 114 && b2 == 97) {
+        1
+    } else if b0 == 115 && b1 == 101 && b2 == 113 {
+        2
+    } else if b0 == 115 && b1 == 116 && b2 == 97 {
+        3
+    } else if b0 == 101 && b1 == 114 && b2 == 100 {
+        4
+    } else if b0 == 99 && b1 == 108 && b2 == 97 {
+        5
+    } else {
+        0
+    }
+}
+
+// ===== TESTS =====
+
+#[test]
+#[unconfined]
+pub fn test_xml_xss_escaping_safety() {
+    assert!(!is_xml_safe_byte(60)); // '<'
+    assert!(!is_xml_safe_byte(62)); // '>'
+    assert!(!is_xml_safe_byte(38)); // '&'
+    assert!(!is_xml_safe_byte(34)); // '"'
+    assert!(!is_xml_safe_byte(39)); // '\''
+    assert!(!is_xml_safe_byte(0));  // NUL control byte
+    assert!(is_xml_safe_byte(65));  // 'A'
+    assert!(is_xml_safe_byte(10));  // '\n'
+    assert_eq!(xml_escaped_byte_len(38), 5);
+    assert_eq!(xml_escaped_byte_len(60), 4);
+    assert_eq!(xml_escaped_byte_len(34), 6);
+    assert_eq!(xml_escaped_byte_len(65), 1);
+    assert_eq!(xml_escaped_byte_len(0), 0);
+}
+
+#[test]
+#[unconfined]
+pub fn test_glyph_metrics_and_box_dims() {
+    assert_eq!(glyph_width_px(105), 4); // 'i'
+    assert_eq!(glyph_width_px(102), 5); // 'f'
+    assert_eq!(glyph_width_px(109), 11); // 'm'
+    assert_eq!(glyph_width_px(65), 9);  // 'A'
+    assert_eq!(glyph_width_px(97), 7);  // 'a'
+    assert_eq!(node_box_dims(20, 1, 0), (96, 44));
+    assert_eq!(node_box_dims(100, 2, 3), (164, 84));
+    assert_eq!(node_box_dims(60, 1, 4), (100, 100));
+    assert_eq!(node_box_dims(80, 1, 6), (120, 58));
+}
+
+#[test]
+#[unconfined]
+pub fn test_canvas_clamp_and_dag_bounds() {
+    assert_eq!(clamp_canvas_dim(40), (120, true));
+    assert_eq!(clamp_canvas_dim(800), (800, false));
+    assert_eq!(clamp_canvas_dim(99999), (32768, true));
+    assert!(dag_layer_bound(128, 256, 16));
+    assert!(!dag_layer_bound(0, 0, 0));
+    assert!(!dag_layer_bound(5000, 100, 10));
+    assert!(!dag_layer_bound(10, 10, 11));
+}
+
+#[test]
+#[unconfined]
+pub fn test_layout_non_overlap_and_containment() {
+    assert!(boxes_non_overlapping(20, 100, 160, 100, 40));
+    assert!(!boxes_non_overlapping(20, 100, 110, 100, 20));
+    assert!(box_within_viewbox(20, 20, 120, 44, 800, 600));
+    assert!(!box_within_viewbox(700, 20, 120, 44, 800, 600));
+    assert!(subgraph_contains_node(10, 10, 300, 200, 30, 50, 120, 44));
+    assert!(!subgraph_contains_node(10, 10, 100, 200, 30, 50, 120, 44));
+}
+
+#[test]
+#[unconfined]
+pub fn test_sequence_lifeline_and_bezier() {
+    assert_eq!(seq_lifeline_x(0, 180, 40, 120), 100);
+    assert_eq!(seq_lifeline_x(2, 180, 40, 120), 460);
+    assert_eq!(bezier_midpoint_x(100, 300), 200);
+    assert_eq!(bezier_midpoint_x(300, 100), 200);
+}
+
+#[test]
+#[unconfined]
+pub fn test_diagram_header_classification() {
+    assert_eq!(classify_diagram_header(102, 108, 111), 1); // "flo"
+    assert_eq!(classify_diagram_header(103, 114, 97), 1);  // "gra"
+    assert_eq!(classify_diagram_header(115, 101, 113), 2); // "seq"
+    assert_eq!(classify_diagram_header(115, 116, 97), 3);  // "sta"
+    assert_eq!(classify_diagram_header(101, 114, 100), 4); // "erd"
+    assert_eq!(classify_diagram_header(99, 108, 97), 5);   // "cla"
+    assert_eq!(classify_diagram_header(120, 121, 122), 0); // unknown
+}

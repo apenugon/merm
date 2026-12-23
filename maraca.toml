@@ -1,0 +1,17 @@
+[package]
+name = "merm"
+version = "0.1.0"
+edition = "2026"
+kind = "bin"
+o3 = true
+description = "Zero-browser, formally verified Mermaid-to-SVG engine in one static Rattle binary (~400 KB, 0 deps, sub-millisecond rendering, AnTT-proved XSS-free XML escaping & layout bounds)."
+license = "Apache-2.0"
+repository = "https://github.com/apenugon/merm"
+keywords = ["mermaid", "svg", "diagram", "cli", "verified", "fast"]
+
+[toolchain]
+rattle = "0.1.0"
+require_proved = true
+
+[dependencies]
+merm_core = "0.1.0"

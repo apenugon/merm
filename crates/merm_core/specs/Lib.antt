@@ -1,0 +1,112 @@
+-- Copyright 2026 apenugon / maraca contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Value-level AnTT specifications for merm_core v0.1.0
+-- (XSS-free SVG XML escaping, proportional text width metrics, Sugiyama layout
+-- non-overlap & viewBox containment invariants, and sequence lifeline geometry).
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, cond, eqb, false, ltb, true, ◌&&◌, ◌≡◌
+from native.Bool use leb
+from std.Bool use ◌||◌, not
+
+-- 1. True iff byte b requires no XML escaping and is valid XML 1.0 text.
+--    Rejects '&' (38), '<' (60), '>' (62), '"' (34), '\'' (39), and control bytes < 32
+--    other than tab (9), LF (10), CR (13).
+abbrev pub is_xml_safe_byte_spec : ℕ → Bool
+is_xml_safe_byte_spec b =
+  leb b 255 &&
+  (eqb b 9 || eqb b 10 || eqb b 13 || leb 32 b) &&
+  not (eqb b 34) && not (eqb b 38) && not (eqb b 39) &&
+  not (eqb b 60) && not (eqb b 62)
+
+-- 2. Exact output byte length after XML-escaping byte b.
+--    '&' -> 5 (&amp;), '<'|'>' -> 4 (&lt;/&gt;), '"'|'\'' -> 6 (&quot;/&#x27;),
+--    safe bytes -> 1, invalid control bytes -> 0 (stripped).
+abbrev pub xml_escaped_byte_len_spec : ℕ → ℕ
+xml_escaped_byte_len_spec b =
+  cond (eqb b 38) 5
+    (cond (eqb b 60 || eqb b 62) 4
+      (cond (eqb b 34 || eqb b 39) 6
+        (cond (eqb b 9 || eqb b 10 || eqb b 13 || (leb 32 b && leb b 255)) 1 0)))
+
+-- 3. Fast proportional Inter/sans-serif glyph width in px for ASCII byte b.
+abbrev pub glyph_width_px_spec : ℕ → ℕ
+glyph_width_px_spec b =
+  cond (eqb b 105 || eqb b 108 || eqb b 73 || eqb b 46 || eqb b 44 || eqb b 58 || eqb b 59 || eqb b 33 || eqb b 124) 4
+    (cond (eqb b 102 || eqb b 106 || eqb b 114 || eqb b 116 || eqb b 32 || eqb b 40 || eqb b 41) 5
+      (cond (eqb b 109 || eqb b 119 || eqb b 77 || eqb b 87) 11
+        (cond (leb 65 b && leb b 90) 9
+          (cond (leb 33 b && leb b 126) 7
+            (cond (leb 192 b && leb b 255) 8 0)))))
+
+-- 4. Compute node bounding box (width, height) from measured text_w, line count, and shape code.
+--    shape: 0=rect, 1=rounded, 2=stadium, 3=diamond, 4=circle, 5=subroutine, 6=cylinder.
+abbrev pub node_box_dims_spec : ℕ → ℕ → ℕ → (ℕ × ℕ)
+node_box_dims_spec text_w lines shape =
+  (cond (eqb shape 3)
+      (cond (ltb (text_w + 64) 110) 110 (text_w + 64))
+      (cond (eqb shape 4)
+        (cond (ltb (text_w + 40) 76) 76 (text_w + 40))
+        (cond (eqb shape 5)
+          (cond (ltb (text_w + 56) 110) 110 (text_w + 56))
+          (cond (ltb (text_w + 40) 96) 96 (text_w + 40)))),
+   cond (eqb shape 3)
+      (cond (ltb (lines * 20 + 44) 76) 76 (lines * 20 + 44))
+      (cond (eqb shape 4)
+        (cond (ltb (text_w + 40) 76) 76 (text_w + 40))
+        (cond (eqb shape 6)
+          (cond (ltb (lines * 20 + 36) 58) 58 (lines * 20 + 36))
+          (cond (ltb (lines * 20 + 24) 44) 44 (lines * 20 + 24)))))
+
+-- 5. Clamp SVG canvas dimension into [120..=32768] returning (clamped, was_clamped).
+abbrev pub clamp_canvas_dim_spec : ℕ → (ℕ × Bool)
+clamp_canvas_dim_spec val =
+  cond (ltb val 120) (120, true)
+    (cond (leb val 32768) (val, false)
+      (32768, true))
+
+-- 6. Cycle-safe Sugiyama DAG layout budget guard.
+abbrev pub dag_layer_bound_spec : ℕ → ℕ → ℕ → Bool
+dag_layer_bound_spec node_count edge_count max_depth =
+  leb 1 node_count && leb node_count 4096 &&
+  leb edge_count 16384 &&
+  leb max_depth node_count && leb max_depth 512
+
+-- 7. Two sibling node intervals [x1, x1+w1] and [x2, x2+w2] do not overlap with margin gap.
+abbrev pub boxes_non_overlapping_spec : ℕ → ℕ → ℕ → ℕ → ℕ → Bool
+boxes_non_overlapping_spec x1 w1 x2 w2 gap =
+  leb 1 w1 && leb 1 w2 &&
+  (leb (x1 + w1 + gap) x2 || leb (x2 + w2 + gap) x1)
+
+-- 8. Node box [x..x+w, y..y+h] fits strictly within SVG viewBox [0..vb_w, 0..vb_h].
+abbrev pub box_within_viewbox_spec : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Bool
+box_within_viewbox_spec x y w h vb_w vb_h =
+  leb 1 w && leb 1 h && leb (x + w) vb_w && leb (y + h) vb_h
+
+-- 9. Subgraph rectangle [sx..sx+sw, sy..sy+sh] encloses child node [nx..nx+nw, ny..ny+nh].
+abbrev pub subgraph_contains_node_spec : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Bool
+subgraph_contains_node_spec sx sy sw sh nx ny nw nh =
+  leb sx nx && leb sy ny &&
+  leb (nx + nw) (sx + sw) && leb (ny + nh) (sy + sh)
+
+-- 10. Sequence diagram participant lifeline X coordinate.
+abbrev pub seq_lifeline_x_spec : ℕ → ℕ → ℕ → ℕ → ℕ
+seq_lifeline_x_spec idx col_spacing margin_x box_w =
+  margin_x + idx * col_spacing + (box_w / 2)
+
+-- 11. Exact Bezier midpoint coordinate.
+abbrev pub bezier_midpoint_x_spec : ℕ → ℕ → ℕ
+bezier_midpoint_x_spec x1 x2 =
+  (x1 + x2) / 2
+
+-- 12. Classify Mermaid diagram type from first 3 ASCII bytes (lowercased).
+--     1 = flowchart/graph ("flo"/"gra"), 2 = sequenceDiagram ("seq"),
+--     3 = stateDiagram ("sta"), 4 = erDiagram ("erd"), 5 = classDiagram ("cla"), 0 = unknown.
+abbrev pub classify_diagram_header_spec : ℕ → ℕ → ℕ → ℕ
+classify_diagram_header_spec b0 b1 b2 =
+  cond ((eqb b0 102 && eqb b1 108 && eqb b2 111) || (eqb b0 103 && eqb b1 114 && eqb b2 97)) 1
+    (cond (eqb b0 115 && eqb b1 101 && eqb b2 113) 2
+      (cond (eqb b0 115 && eqb b1 116 && eqb b2 97) 3
+        (cond (eqb b0 101 && eqb b1 114 && eqb b2 100) 4
+          (cond (eqb b0 99 && eqb b1 108 && eqb b2 97) 5 0))))

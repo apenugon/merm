@@ -1,0 +1,36 @@
+stateDiagram-v2
+    [*] --> Pending: order created
+    
+    Pending --> Authorized: payment auth success
+    Pending --> Failed: auth declined
+    Pending --> Cancelled: user cancels
+    
+    Authorized --> Captured: capture funds
+    Authorized --> Failed: authorization expired
+    Authorized --> Cancelled: user cancels
+    
+    Captured --> Settled: batch settled
+    Captured --> Refunded: refund requested
+    
+    Settled --> Refunded: refund after settlement
+    Settled --> [*]: order complete
+    
+    Refunded --> [*]: refund processed
+    
+    Failed --> [*]: terminal failure
+    Cancelled --> [*]: order cancelled
+    
+    note right of Pending
+        Awaiting authorization
+        TTL: 15 min
+    end note
+    
+    note right of Authorized
+        Funds reserved
+        Not yet captured
+    end note
+    
+    note right of Captured
+        Funds captured
+        Awaiting batch settlement
+    end note
