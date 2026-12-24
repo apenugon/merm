@@ -11,6 +11,7 @@
 
 mod er_class;
 mod flowchart;
+mod mcp;
 mod sequence;
 mod theme;
 mod xml;
@@ -103,13 +104,15 @@ fn parse_u32_simple(b: &[u8]) -> u32 {
 #[partial]
 #[unconfined]
 fn print_help() {
-    let msg = b"merm 0.1.0 - Zero-browser, formally verified Mermaid-to-SVG engine (Rattle + AnTT)\n\n\
+    let msg = b"merm 0.2.0 - Zero-browser, formally verified Mermaid-to-SVG engine + MCP server (Rattle + AnTT)\n\n\
 USAGE:\n\
-  merm [INPUT.mmd] [-o OUTPUT.svg] [--theme dark|light|github] [--check] [--bench N]\n\n\
+  merm [INPUT.mmd] [-o OUTPUT.svg] [--theme dark|light|github] [--check] [--bench N]\n\
+  merm --mcp\n\n\
 EXAMPLES:\n\
   merm arch.mmd -o arch.svg\n\
   cat seq.mmd | merm --theme github > seq.svg\n\
-  merm arch.mmd --bench 1000\n\n\
+  merm arch.mmd --bench 1000\n\
+  merm --mcp\n\n\
 DIAGRAMS:\n\
   flowchart (TD/LR/RL/BT) & graph, sequenceDiagram, stateDiagram-v2, erDiagram, classDiagram\n";
     let mut out = io::stdout();
@@ -129,6 +132,7 @@ fn main() -> ExitCode {
     let mut output_path: Option<Vec<u8>> = None;
     let mut theme = ThemeKind::Dark;
     let mut check_only = false;
+    let mut mcp_mode = false;
     let mut bench_iters: u32 = 0;
 
     let mut i: usize = 1;
@@ -139,8 +143,10 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         } else if eq_bytes(arg, b"-V") || eq_bytes(arg, b"--version") {
             let mut out = io::stdout();
-            let _ = out.write_all(b"merm 0.1.0 (Rattle + AnTT verified static ELF)\n");
+            let _ = out.write_all(b"merm 0.2.0 (Rattle + AnTT verified static ELF, MCP stdio)\n");
             return ExitCode::SUCCESS;
+        } else if eq_bytes(arg, b"--mcp") {
+            mcp_mode = true;
         } else if eq_bytes(arg, b"--check") {
             check_only = true;
         } else if (eq_bytes(arg, b"-o") || eq_bytes(arg, b"--output")) && i + 1 < argv.len() {
@@ -172,6 +178,10 @@ fn main() -> ExitCode {
             input_path = Some(argv[i].clone());
         }
         i = i + 1;
+    }
+
+    if mcp_mode {
+        return mcp::run_mcp_stdio();
     }
 
     // Read input from file or stdin

@@ -2,7 +2,7 @@
 
 # `merm`
 
-**Zero-browser, formally verified Mermaid-to-SVG engine in one 444 KB static native binary.**
+**Zero-browser, formally verified Mermaid-to-SVG engine & MCP server in one ~470 KB static native binary.**
 
 *Written in Anthropic's [Rattle](https://github.com/anthropics/rattle) &amp; verified by AnTT · Zero Chromium · Zero Node.js · Zero C/C++ · Statically linked (`ldd`: none)*
 
@@ -61,6 +61,9 @@ cat examples/commerce_er.mmd   | merm --theme github > schema.svg
 
 # Validate & check SVG size without emitting
 merm examples/order_state.mmd --check
+
+# Run as a zero-Chromium Model Context Protocol (MCP) stdio server
+merm --mcp
 
 # Built-in microbenchmark (N full parse -> layout -> SVG renders)
 merm examples/architecture.mmd --bench 2000

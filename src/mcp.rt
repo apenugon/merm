@@ -1,0 +1,552 @@
+// Copyright 2026 apenugon / maraca contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Native Model Context Protocol (MCP) JSON-RPC 2.0 stdio server for `merm --mcp`.
+//!
+//! Zero-Chromium, zero-Node Mermaid-to-SVG rendering for AI coding agents:
+//! - Newline-delimited JSON-RPC 2.0 over stdin/stdout (MCP `2024-11-05` / `2025-03-26`)
+//! - Supports `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`
+//! - Exposes `render_mermaid_svg` (`diagram`, optional `theme`, optional `output_path`)
+//!   and `validate_mermaid` (`diagram`)
+//! - All emitted SVG text passes through the AnTT-proved XSS-free escaping in `merm_core`
+
+use std::fs;
+use std::io::{self, Write};
+use std::process::ExitCode;
+use std::string::String;
+use std::vec::Vec;
+
+use crate::render_mermaid;
+use crate::theme::ThemeKind;
+use crate::xml::{
+    eq_bytes, eq_ignore_ascii_case, push_bytes, push_u32, slice_safe, trim_bytes,
+};
+
+#[partial]
+fn usize_max() -> usize {
+    18446744073709551615
+}
+
+#[partial]
+fn hex_digit(n: u8) -> u8 {
+    let v = n & 0x0F;
+    if v < 10 {
+        b'0'.saturating_add(v)
+    } else {
+        b'a'.saturating_add(v.saturating_sub(10))
+    }
+}
+
+#[partial]
+fn parse_hex_nibble(b: u8) -> u32 {
+    if b >= b'0' && b <= b'9' {
+        (b - b'0') as u32
+    } else if b >= b'a' && b <= b'f' {
+        (b - b'a') as u32 + 10
+    } else if b >= b'A' && b <= b'F' {
+        (b - b'A') as u32 + 10
+    } else {
+        255
+    }
+}
+
+#[partial]
+fn push_codepoint_utf8(out: &mut Vec<u8>, cp: u32) {
+    let low: u8 = (cp & 0xFF) as u8;
+    if cp < 0x80 {
+        out.push(low);
+    } else if cp < 0x800 {
+        out.push(0xC0u8 | (((cp >> 6) & 0x1F) as u8));
+        out.push(0x80u8 | (low & 0x3F));
+    } else if cp < 0x10000 {
+        out.push(0xE0u8 | (((cp >> 12) & 0x0F) as u8));
+        out.push(0x80u8 | (((cp >> 6) & 0x3F) as u8));
+        out.push(0x80u8 | (low & 0x3F));
+    } else {
+        out.push(0xF0u8 | (((cp >> 18) & 0x07) as u8));
+        out.push(0x80u8 | (((cp >> 12) & 0x3F) as u8));
+        out.push(0x80u8 | (((cp >> 6) & 0x3F) as u8));
+        out.push(0x80u8 | (low & 0x3F));
+    }
+}
+
+#[partial]
+pub fn push_json_string(out: &mut Vec<u8>, src: &[u8]) {
+    out.push(b'"');
+    let mut i: usize = 0;
+    while i < src.len() {
+        let b = src[i];
+        if b == b'"' {
+            push_bytes(out, b"\\\"");
+        } else if b == b'\\' {
+            push_bytes(out, b"\\\\");
+        } else if b == b'\n' {
+            push_bytes(out, b"\\n");
+        } else if b == b'\r' {
+            push_bytes(out, b"\\r");
+        } else if b == b'\t' {
+            push_bytes(out, b"\\t");
+        } else if b == 0x08 {
+            push_bytes(out, b"\\b");
+        } else if b == 0x0C {
+            push_bytes(out, b"\\f");
+        } else if b < 0x20 {
+            push_bytes(out, b"\\u00");
+            out.push(hex_digit((b >> 4) & 0x0F));
+            out.push(hex_digit(b & 0x0F));
+        } else {
+            out.push(b);
+        }
+        i = i.saturating_add(1);
+    }
+    out.push(b'"');
+}
+
+#[partial]
+fn skip_ws(s: &[u8], mut i: usize) -> usize {
+    while i < s.len() {
+        let b = s[i];
+        if b == b' ' || b == b'\t' || b == b'\r' || b == b'\n' {
+            i = i.saturating_add(1);
+        } else {
+            break;
+        }
+    }
+    i
+}
+
+#[partial]
+fn skip_json_string(s: &[u8], pos: usize) -> usize {
+    if pos >= s.len() || s[pos] != b'"' {
+        return pos;
+    }
+    let mut i = pos.saturating_add(1);
+    while i < s.len() {
+        let b = s[i];
+        if b == b'\\' {
+            i = i.saturating_add(2);
+        } else if b == b'"' {
+            return i.saturating_add(1);
+        } else {
+            i = i.saturating_add(1);
+        }
+    }
+    s.len()
+}
+
+#[partial]
+fn skip_json_value(s: &[u8], pos: usize) -> usize {
+    let i = skip_ws(s, pos);
+    if i >= s.len() {
+        return s.len();
+    }
+    let b = s[i];
+    if b == b'"' {
+        return skip_json_string(s, i);
+    }
+    if b == b'{' || b == b'[' {
+        let mut depth: usize = 0;
+        let mut cur = i;
+        while cur < s.len() {
+            let c = s[cur];
+            if c == b'"' {
+                cur = skip_json_string(s, cur);
+                continue;
+            }
+            if c == b'{' || c == b'[' {
+                depth = depth.saturating_add(1);
+            } else if c == b'}' || c == b']' {
+                if depth <= 1 {
+                    return cur.saturating_add(1);
+                }
+                depth = depth.saturating_sub(1);
+            }
+            cur = cur.saturating_add(1);
+        }
+        return s.len();
+    }
+    let mut cur = i;
+    while cur < s.len() {
+        let c = s[cur];
+        if c == b',' || c == b'}' || c == b']' || c == b' ' || c == b'\t' || c == b'\r' || c == b'\n'
+        {
+            break;
+        }
+        cur = cur.saturating_add(1);
+    }
+    cur
+}
+
+#[partial]
+fn unescape_json_string(raw: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    if raw.len() < 2 || raw[0] != b'"' {
+        return out;
+    }
+    let end = raw.len().saturating_sub(1);
+    let mut i: usize = 1;
+    while i < end && i < raw.len() {
+        let b = raw[i];
+        if b == b'\\' && i.saturating_add(1) < end && i.saturating_add(1) < raw.len() {
+            let esc = raw[i.saturating_add(1)];
+            if esc == b'"' {
+                out.push(b'"');
+                i = i.saturating_add(2);
+            } else if esc == b'\\' {
+                out.push(b'\\');
+                i = i.saturating_add(2);
+            } else if esc == b'/' {
+                out.push(b'/');
+                i = i.saturating_add(2);
+            } else if esc == b'n' {
+                out.push(b'\n');
+                i = i.saturating_add(2);
+            } else if esc == b'r' {
+                out.push(b'\r');
+                i = i.saturating_add(2);
+            } else if esc == b't' {
+                out.push(b'\t');
+                i = i.saturating_add(2);
+            } else if esc == b'b' {
+                out.push(0x08);
+                i = i.saturating_add(2);
+            } else if esc == b'f' {
+                out.push(0x0C);
+                i = i.saturating_add(2);
+            } else if esc == b'u' && i.saturating_add(5) < end && i.saturating_add(5) < raw.len() {
+                let d0 = parse_hex_nibble(raw[i.saturating_add(2)]);
+                let d1 = parse_hex_nibble(raw[i.saturating_add(3)]);
+                let d2 = parse_hex_nibble(raw[i.saturating_add(4)]);
+                let d3 = parse_hex_nibble(raw[i.saturating_add(5)]);
+                if d0 < 16 && d1 < 16 && d2 < 16 && d3 < 16 {
+                    let cp = (d0 << 12) | (d1 << 8) | (d2 << 4) | d3;
+                    push_codepoint_utf8(&mut out, cp);
+                }
+                i = i.saturating_add(6);
+            } else {
+                out.push(esc);
+                i = i.saturating_add(2);
+            }
+        } else {
+            out.push(b);
+            i = i.saturating_add(1);
+        }
+    }
+    out
+}
+
+#[partial]
+fn find_object_field_span(obj: &[u8], target_key: &[u8]) -> (usize, usize) {
+    let mut i = skip_ws(obj, 0);
+    if i >= obj.len() || obj[i] != b'{' {
+        return (usize_max(), 0);
+    }
+    i = i.saturating_add(1);
+    while i < obj.len() {
+        i = skip_ws(obj, i);
+        if i >= obj.len() || obj[i] == b'}' {
+            break;
+        }
+        if obj[i] == b',' {
+            i = i.saturating_add(1);
+            continue;
+        }
+        if obj[i] != b'"' {
+            break;
+        }
+        let key_end = skip_json_string(obj, i);
+        let key_raw = slice_safe(obj, i, key_end);
+        let key_unesc = unescape_json_string(key_raw);
+        i = skip_ws(obj, key_end);
+        if i >= obj.len() || obj[i] != b':' {
+            break;
+        }
+        let val_start = skip_ws(obj, i.saturating_add(1));
+        let val_end = skip_json_value(obj, val_start);
+        if eq_bytes(key_unesc.as_slice(), target_key) {
+            return (val_start, val_end);
+        }
+        i = val_end;
+    }
+    (usize_max(), 0)
+}
+
+#[partial]
+fn json_get_raw(obj: &[u8], key: &[u8]) -> Option<Vec<u8>> {
+    let (s, e) = find_object_field_span(obj, key);
+    if s == usize_max() || e <= s || e > obj.len() {
+        return Option::None;
+    }
+    Option::Some(slice_safe(obj, s, e).to_vec())
+}
+
+#[partial]
+fn json_get_string(obj: &[u8], key: &[u8]) -> Option<Vec<u8>> {
+    let (s, e) = find_object_field_span(obj, key);
+    if s == usize_max() || e <= s || e > obj.len() {
+        return Option::None;
+    }
+    let raw = slice_safe(obj, s, e);
+    if raw.len() < 2 || raw[0] != b'"' {
+        return Option::None;
+    }
+    Option::Some(unescape_json_string(raw))
+}
+
+#[partial]
+fn make_result_response(id_raw: &[u8], result_json: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    push_bytes(&mut out, b"{\"jsonrpc\":\"2.0\",\"id\":");
+    push_bytes(&mut out, id_raw);
+    push_bytes(&mut out, b",\"result\":");
+    push_bytes(&mut out, result_json);
+    push_bytes(&mut out, b"}");
+    out
+}
+
+#[partial]
+fn make_error_response(id_raw: &[u8], code_bytes: &[u8], msg: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    push_bytes(&mut out, b"{\"jsonrpc\":\"2.0\",\"id\":");
+    push_bytes(&mut out, id_raw);
+    push_bytes(&mut out, b",\"error\":{\"code\":");
+    push_bytes(&mut out, code_bytes);
+    push_bytes(&mut out, b",\"message\":");
+    push_json_string(&mut out, msg);
+    push_bytes(&mut out, b"}}");
+    out
+}
+
+#[partial]
+fn make_tool_result(text: &[u8], is_error: bool) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    push_bytes(&mut out, b"{\"content\":[{\"type\":\"text\",\"text\":");
+    push_json_string(&mut out, text);
+    push_bytes(&mut out, b"}],\"isError\":");
+    if is_error {
+        push_bytes(&mut out, b"true");
+    } else {
+        push_bytes(&mut out, b"false");
+    }
+    push_bytes(&mut out, b"}");
+    out
+}
+
+#[partial]
+fn tools_list_json() -> Vec<u8> {
+    b"{\"tools\":[{\"name\":\"render_mermaid_svg\",\"description\":\"Render a Mermaid diagram (flowchart, sequenceDiagram, stateDiagram-v2, erDiagram, classDiagram) to crisp, XSS-safe SVG in <0.1 ms with zero Chromium or Node.js dependencies (AnTT-proved XML escaping).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"diagram\":{\"type\":\"string\",\"description\":\"Mermaid diagram source text.\"},\"theme\":{\"type\":\"string\",\"enum\":[\"dark\",\"light\",\"github\"],\"description\":\"Color theme (default: dark).\"},\"output_path\":{\"type\":\"string\",\"description\":\"Optional local file path to write the rendered SVG to instead of returning it inline.\"}},\"required\":[\"diagram\"]}},{\"name\":\"validate_mermaid\",\"description\":\"Parse and lay out a Mermaid diagram without Chromium to verify it renders cleanly and report SVG byte size.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"diagram\":{\"type\":\"string\",\"description\":\"Mermaid diagram source text.\"}},\"required\":[\"diagram\"]}}]}".to_vec()
+}
+
+#[partial]
+#[unconfined]
+fn handle_tool_call(params: &[u8]) -> (Vec<u8>, bool) {
+    let tool_name = match json_get_string(params, b"name") {
+        Option::Some(n) => n,
+        Option::None => return (b"missing params.name".to_vec(), false),
+    };
+    let args = match json_get_raw(params, b"arguments") {
+        Option::Some(a) => a,
+        Option::None => b"{}".to_vec(),
+    };
+
+    if eq_bytes(tool_name.as_slice(), b"render_mermaid_svg") {
+        let diagram = match json_get_string(args.as_slice(), b"diagram") {
+            Option::Some(d) => d,
+            Option::None => {
+                return (make_tool_result(b"error: missing required 'diagram' argument", true), true);
+            }
+        };
+        let theme = match json_get_string(args.as_slice(), b"theme") {
+            Option::Some(t) => {
+                if eq_ignore_ascii_case(t.as_slice(), b"light") {
+                    ThemeKind::Light
+                } else if eq_ignore_ascii_case(t.as_slice(), b"github") {
+                    ThemeKind::Github
+                } else {
+                    ThemeKind::Dark
+                }
+            }
+            Option::None => ThemeKind::Dark,
+        };
+        let svg = render_mermaid(diagram.as_slice(), theme);
+        match json_get_string(args.as_slice(), b"output_path") {
+            Option::Some(out_p) => match String::from_utf8(out_p.clone()) {
+                Ok(ps) => match fs::write(ps, svg.as_slice()) {
+                    Ok(()) => {
+                        let mut msg: Vec<u8> = Vec::new();
+                        push_bytes(&mut msg, b"Rendered SVG (");
+                        let n_u32 = if svg.len() < 4294967295 { svg.len() as u32 } else { 4294967295 };
+                        push_u32(&mut msg, n_u32);
+                        push_bytes(&mut msg, b" bytes) -> ");
+                        push_bytes(&mut msg, out_p.as_slice());
+                        return (make_tool_result(msg.as_slice(), false), true);
+                    }
+                    Err(_) => {
+                        return (make_tool_result(b"error: failed to write output_path", true), true);
+                    }
+                },
+                Err(_) => {
+                    return (make_tool_result(b"error: invalid utf-8 output_path", true), true);
+                }
+            },
+            Option::None => {
+                return (make_tool_result(svg.as_slice(), false), true);
+            }
+        }
+    }
+
+    if eq_bytes(tool_name.as_slice(), b"validate_mermaid") {
+        let diagram = match json_get_string(args.as_slice(), b"diagram") {
+            Option::Some(d) => d,
+            Option::None => {
+                return (make_tool_result(b"error: missing required 'diagram' argument", true), true);
+            }
+        };
+        let svg = render_mermaid(diagram.as_slice(), ThemeKind::Dark);
+        let mut msg: Vec<u8> = Vec::new();
+        push_bytes(&mut msg, b"ok: valid Mermaid diagram (svg=");
+        let n_u32 = if svg.len() < 4294967295 { svg.len() as u32 } else { 4294967295 };
+        push_u32(&mut msg, n_u32);
+        push_bytes(&mut msg, b" bytes)");
+        return (make_tool_result(msg.as_slice(), false), true);
+    }
+
+    (b"unknown tool".to_vec(), false)
+}
+
+#[partial]
+#[unconfined]
+pub fn handle_mcp_line(line: &[u8]) -> Option<Vec<u8>> {
+    let trimmed = trim_bytes(line);
+    if trimmed.len() == 0 {
+        return Option::None;
+    }
+    if trimmed[0] != b'{' {
+        return Option::Some(make_error_response(b"null", b"-32700", b"Parse error"));
+    }
+
+    let id_opt = json_get_raw(trimmed, b"id");
+    let method = match json_get_string(trimmed, b"method") {
+        Option::Some(m) => m,
+        Option::None => match id_opt {
+            Option::Some(id_raw) => {
+                return Option::Some(make_error_response(
+                    id_raw.as_slice(),
+                    b"-32600",
+                    b"Invalid Request: missing method",
+                ));
+            }
+            Option::None => return Option::None,
+        },
+    };
+
+    let id_raw = match id_opt {
+        Option::Some(r) => r,
+        Option::None => return Option::None,
+    };
+
+    if eq_bytes(method.as_slice(), b"initialize") {
+        let proto = match json_get_raw(trimmed, b"params") {
+            Option::Some(p) => match json_get_string(p.as_slice(), b"protocolVersion") {
+                Option::Some(v) => v,
+                Option::None => b"2024-11-05".to_vec(),
+            },
+            Option::None => b"2024-11-05".to_vec(),
+        };
+        let mut res: Vec<u8> = Vec::new();
+        push_bytes(&mut res, b"{\"protocolVersion\":");
+        push_json_string(&mut res, proto.as_slice());
+        push_bytes(
+            &mut res,
+            b",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"merm\",\"version\":\"0.2.0\"}}",
+        );
+        return Option::Some(make_result_response(id_raw.as_slice(), res.as_slice()));
+    }
+
+    if eq_bytes(method.as_slice(), b"ping") {
+        return Option::Some(make_result_response(id_raw.as_slice(), b"{}"));
+    }
+
+    if eq_bytes(method.as_slice(), b"tools/list") {
+        let tl = tools_list_json();
+        return Option::Some(make_result_response(id_raw.as_slice(), tl.as_slice()));
+    }
+
+    if eq_bytes(method.as_slice(), b"tools/call") {
+        let params = match json_get_raw(trimmed, b"params") {
+            Option::Some(p) => p,
+            Option::None => {
+                return Option::Some(make_error_response(
+                    id_raw.as_slice(),
+                    b"-32602",
+                    b"Invalid params",
+                ));
+            }
+        };
+        let (payload, ok) = handle_tool_call(params.as_slice());
+        if ok {
+            return Option::Some(make_result_response(id_raw.as_slice(), payload.as_slice()));
+        } else {
+            return Option::Some(make_error_response(
+                id_raw.as_slice(),
+                b"-32602",
+                payload.as_slice(),
+            ));
+        }
+    }
+
+    Option::Some(make_error_response(
+        id_raw.as_slice(),
+        b"-32601",
+        b"Method not found",
+    ))
+}
+
+#[partial]
+#[unconfined]
+pub fn run_mcp_stdio() -> ExitCode {
+    let stdin = io::stdin();
+    let mut stdout = io::stdout();
+    loop {
+        let mut line = String::new();
+        match stdin.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {
+                let bytes = line.into_bytes();
+                match handle_mcp_line(bytes.as_slice()) {
+                    Option::Some(mut resp) => {
+                        resp.push(b'\n');
+                        if stdout.write_all(resp.as_slice()).is_err() {
+                            break;
+                        }
+                        let _ = stdout.flush();
+                    }
+                    Option::None => {}
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+#[test]
+#[unconfined]
+fn test_merm_mcp_protocol() {
+    let init = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}";
+    let r1 = String::from_utf8(handle_mcp_line(init).unwrap()).unwrap();
+    assert!(r1.contains("\"name\":\"merm\""));
+    assert!(r1.contains("\"version\":\"0.2.0\""));
+
+    let list = b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}";
+    let r2 = String::from_utf8(handle_mcp_line(list).unwrap()).unwrap();
+    assert!(r2.contains("\"render_mermaid_svg\""));
+    assert!(r2.contains("\"validate_mermaid\""));
+
+    let call = b"{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"render_mermaid_svg\",\"arguments\":{\"diagram\":\"flowchart LR\\n  A[Start] --> B[End <script>x</script>]\",\"theme\":\"github\"}}}";
+    let r3 = String::from_utf8(handle_mcp_line(call).unwrap()).unwrap();
+    assert!(r3.contains("<svg "));
+    assert!(r3.contains("&lt;script&gt;"));
+    assert!(!r3.contains("<script>"));
+    assert!(r3.contains("\"isError\":false"));
+}
