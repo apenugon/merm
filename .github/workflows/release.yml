@@ -1,0 +1,62 @@
+name: Release Static Binary
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout tagged source
+        uses: actions/checkout@v4
+
+      - name: Install maraca CLI and pinned Rattle 0.1.0 toolchain
+        run: |
+          curl -fsSL https://maraca.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          maraca --version
+          maraca toolchain install 0.1.0
+
+      - name: Run proofs, unit tests, and native build
+        run: |
+          # MODULE.bazel is retained for Bazel/rattle partner CI; move aside for native maraca build
+          mv MODULE.bazel /tmp/merm_MODULE.bazel
+          trap 'mv /tmp/merm_MODULE.bazel MODULE.bazel' EXIT
+          maraca test --locked
+          maraca build --locked
+          cp target/maraca/merm merm-x86_64-linux
+          chmod +x merm-x86_64-linux
+          sha256sum merm-x86_64-linux | tee SHA256SUMS.txt
+
+      - name: Smoke-test CLI and --mcp stdio server
+        run: |
+          ./merm-x86_64-linux --version
+          ./merm-x86_64-linux examples/architecture.mmd --check
+          printf '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n' | ./merm-x86_64-linux --mcp | grep -q "render_mermaid_svg"
+
+      - name: Publish GitHub Release with build provenance
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          SHA="$(awk '{print $1}' SHA256SUMS.txt)"
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          {
+            echo "Built directly from tagged commit \`${GITHUB_SHA}\` in GitHub Actions (${RUN_URL}) with pinned Rattle \`0.1.0\` and \`maraca.lock\`."
+            echo ""
+            echo "- **Binary:** \`merm-x86_64-linux\` (zero-dependency static x86-64 Linux ELF)"
+            echo "- **SHA-256:** \`${SHA}\`"
+            echo "- **Verification & Trust Boundary:** See [\`PROOFS.md\`](https://github.com/apenugon/merm/blob/${TAG}/PROOFS.md)"
+          } > release-notes.md
+          gh release create "$TAG" merm-x86_64-linux SHA256SUMS.txt \
+            --title "merm ${TAG} — CI-Built Static ELF + MCP Server" \
+            --notes-file release-notes.md \
+            || gh release upload "$TAG" merm-x86_64-linux SHA256SUMS.txt --clobber
