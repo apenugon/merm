@@ -2,7 +2,7 @@
 
 # `merm`
 
-**Zero-browser, formally verified Mermaid-to-SVG engine & MCP server in one ~470 KB static native binary.**
+**Zero-browser, formally verified Mermaid-to-SVG engine & MCP server in one 481 KB static native binary.**
 
 *Written in Anthropic's [Rattle](https://github.com/anthropics/rattle) &amp; verified by AnTT · Zero Chromium · Zero Node.js · Zero C/C++ · Statically linked (`ldd`: none)*
 
@@ -68,6 +68,25 @@ merm --mcp
 # Built-in microbenchmark (N full parse -> layout -> SVG renders)
 merm examples/architecture.mmd --bench 2000
 ```
+
+### Native MCP Server (`--mcp`)
+
+Use `merm --mcp` as a zero-Chromium, sub-millisecond Model Context Protocol (JSON-RPC 2.0 stdio, `2024-11-05` / `2025-03-26`) server for Claude Desktop, Cursor, Windsurf, and Claude Code:
+
+```json
+{
+  "mcpServers": {
+    "merm": {
+      "command": "/usr/local/bin/merm",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+Exposed tools:
+- **`render_mermaid_svg`** — renders `flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `erDiagram`, or `classDiagram` to XSS-safe SVG (`theme`: `dark` | `light` | `github`, optional `output_path`).
+- **`validate_mermaid`** — parses and lays out a Mermaid diagram in `<0.1 ms` without Chromium and reports SVG size.
 
 ---
 
