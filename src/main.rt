@@ -104,7 +104,7 @@ fn parse_u32_simple(b: &[u8]) -> u32 {
 #[partial]
 #[unconfined]
 fn print_help() {
-    let msg = b"merm 0.2.0 - Zero-browser, formally verified Mermaid-to-SVG engine + MCP server (Rattle + AnTT)\n\n\
+    let msg = b"merm 0.2.1 - Zero-browser, formally verified Mermaid-to-SVG engine + MCP server (Rattle + AnTT)\n\n\
 USAGE:\n\
   merm [INPUT.mmd] [-o OUTPUT.svg] [--theme dark|light|github] [--check] [--bench N]\n\
   merm --mcp\n\n\
@@ -143,7 +143,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         } else if eq_bytes(arg, b"-V") || eq_bytes(arg, b"--version") {
             let mut out = io::stdout();
-            let _ = out.write_all(b"merm 0.2.0 (Rattle + AnTT verified static ELF, MCP stdio)\n");
+            let _ = out.write_all(b"merm 0.2.1 (Rattle + AnTT verified static ELF, MCP stdio)\n");
             return ExitCode::SUCCESS;
         } else if eq_bytes(arg, b"--mcp") {
             mcp_mode = true;
