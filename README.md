@@ -2,6 +2,8 @@
 
 # `merm`
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-apenugon-merm-c0fc90fc/badge.svg)](https://www.tensorblock.co/mcp/servers/github-apenugon-merm-c0fc90fc)
+
 **Zero-browser, formally verified Mermaid-to-SVG engine & MCP server in one 481 KB static native binary.**
 
 *Written in Anthropic's [Rattle](https://github.com/anthropics/rattle) &amp; verified by AnTT · Zero Chromium · Zero Node.js · Zero C/C++ · Statically linked (`ldd`: none)*
