@@ -7,6 +7,7 @@
 *Written in Anthropic's [Rattle](https://github.com/anthropics/rattle) &amp; verified by AnTT · Zero Chromium · Zero Node.js · Zero C/C++ · Statically linked (`ldd`: none)*
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-2f6f44)](LICENSE)
+[![Built with maraca](https://img.shields.io/badge/built%20with-maraca-f5b82e)](https://github.com/apenugon/maraca)
 [![maraca.dev](https://img.shields.io/badge/maraca.dev-merm-10b981)](https://maraca.dev/#/seeds/merm)
 [![merm_core](https://img.shields.io/badge/merm__core-%E2%98%85%20Full%20Spec%2012%2F12-38bdf8)](https://maraca.dev/#/seeds/merm_core)
 [![Static ELF](https://img.shields.io/badge/binary-444%20KB%20static%20ELF-334155)](#benchmarks)
