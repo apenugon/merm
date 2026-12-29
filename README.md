@@ -42,6 +42,8 @@ The official `mermaid-cli` (`mmdc`) boots **Node.js + Puppeteer + headless Chrom
 ### Option 1: One-command install via [`maraca`](https://maraca.dev) (compiles & proves from source)
 ```bash
 maraca install merm
+# or add the verified core crate with upstream cargo-rattle (built-in maraca index):
+cargo rattle add merm_core --index maraca
 ```
 
 ### Option 2: Download prebuilt 444 KB static x86-64 Linux binary
